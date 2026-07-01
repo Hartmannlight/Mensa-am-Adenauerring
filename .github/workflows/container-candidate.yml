@@ -1,0 +1,125 @@
+name: Container Candidate
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 03 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-and-scan:
+    name: validate-and-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out protected source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build local candidate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          flags=(--pull)
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            flags+=(--no-cache)
+          fi
+          docker build "${flags[@]}" \
+            --build-arg BUILD_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg BUILD_REVISION="$GITHUB_SHA" \
+            --build-arg BUILD_SOURCE="$SOURCE_URL" \
+            --tag mensa-candidate:security .
+
+      - name: Smoke-test candidate
+        run: |
+          docker run --detach --name mensa-security-smoke --publish 19091:9091 \
+            mensa-candidate:security python -m mensa_bot.smoke
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:19091/health/ready; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              docker logs mensa-security-smoke
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$(docker inspect --format '{{.Config.User}}' mensa-candidate:security)" = "10001:10001"
+
+      - name: Collect smoke logs
+        if: always()
+        run: docker logs mensa-security-smoke > container-smoke.log 2>&1 || true
+
+      - name: Remove smoke container
+        if: always()
+        run: docker rm --force mensa-security-smoke || true
+
+      - name: Report all High and Critical image findings
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/workspace" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 \
+            --format json --output /workspace/trivy-image-all.json mensa-candidate:security
+
+      - name: Fail on fixable High and Critical image findings
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 mensa-candidate:security
+
+      - name: Scan repository secrets and configuration
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            fs --scanners misconfig,secret --severity HIGH,CRITICAL --exit-code 1 \
+            --skip-dirs /workspace/.git --skip-dirs /workspace/.venv \
+            --format json --output /workspace/trivy-repository.json /workspace
+
+      - name: Generate CycloneDX SBOM
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/workspace" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            image --format cyclonedx --output /workspace/sbom.cdx.json mensa-candidate:security
+
+      - name: Upload candidate security evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: container-candidate-security-reports
+          path: |
+            container-smoke.log
+            trivy-image-all.json
+            trivy-repository.json
+            sbom.cdx.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Record non-publication
+        if: success()
+        run: |
+          {
+            echo "## Validated container candidate"
+            echo "- Source commit: \`$GITHUB_SHA\`"
+            echo "- Runtime smoke test: passed"
+            echo "- Fixable High/Critical gate: passed"
+            echo "- SBOM: generated as workflow artifact"
+            echo "- Registry publication: intentionally disabled pending GHCR approval"
+            echo "- Production deployment: not performed"
+          } >> "$GITHUB_STEP_SUMMARY"

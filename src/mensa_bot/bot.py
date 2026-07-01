@@ -1,0 +1,231 @@
+"""Discord client and the single public slash command."""
+
+from __future__ import annotations
+
+import logging
+import platform
+import time
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from uuid import NAMESPACE_URL, uuid5
+
+import discord
+from discord import app_commands
+
+from mensa_ka import AsyncMensaApiClient
+
+from .config import Settings
+from .domain import MessageKind, TrackedMessage
+from .observability import HealthState, Metrics, ObservabilityServer
+from .persistence import Repository
+from .rendering import MenuRenderer
+from .scheduler import Scheduler
+from .service import BotService
+from .views import MenuView
+
+logger = logging.getLogger(__name__)
+
+
+class MensaBot(discord.Client):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(intents=discord.Intents.default())
+        self.settings = settings
+        self.metrics = Metrics()
+        self.health = HealthState()
+        self.metrics.info.info(
+            {"python": platform.python_version(), "discord_py": discord.__version__}
+        )
+        self.observability_server = (
+            ObservabilityServer(
+                settings.metrics_bind_address,
+                settings.metrics_port,
+                self.metrics,
+                self.health,
+            )
+            if settings.metrics_enabled
+            else None
+        )
+        client_id = settings.mensa_client_id or uuid5(
+            NAMESPACE_URL, "https://mensa-ka.de/discord-bot"
+        )
+        self.api = AsyncMensaApiClient(
+            settings.mensa_api_url,
+            client_id=client_id,
+            timeout=settings.request_timeout_seconds,
+            event_hook=self.metrics.api_event,
+        )
+        self.repository = Repository(
+            settings.database_url, metrics=self.metrics, health=self.health
+        )
+        self.renderer = MenuRenderer(settings)
+        self.service = BotService(
+            settings, self.api, self.repository, self.renderer, self.metrics, self.health
+        )
+        self.menu_view = MenuView(self.service)
+        self.service.bind(self, self.menu_view)
+        self.scheduler = Scheduler(self.service)
+        self.tree = app_commands.CommandTree(self)
+        self._ready_once = False
+
+    async def setup_hook(self) -> None:
+        if self.observability_server:
+            self.observability_server.start()
+            logger.info(
+                "Observability HTTP server started",
+                extra={
+                    "event": "observability.started",
+                    "bind_address": self.settings.metrics_bind_address,
+                    "port": self.observability_server.bound_port,
+                },
+            )
+        self.add_view(self.menu_view)
+
+        @self.tree.command(
+            name="mensa", description="Zeigt den Speiseplan der Mensa am Adenauerring."
+        )
+        async def mensa(interaction: discord.Interaction) -> None:
+            started = time.perf_counter()
+            await interaction.response.defer(thinking=True)
+            now = self.service.now()
+            state = TrackedMessage(
+                message_id=0,
+                channel_id=interaction.channel_id or 0,
+                guild_id=interaction.guild_id or 0,
+                kind=MessageKind.REQUESTED,
+                service_date=now.date(),
+                owner_user_id=interaction.user.id,
+                owner_display_name=interaction.user.display_name,
+                created_at=datetime.now(UTC),
+                expires_at=datetime.now(UTC)
+                + timedelta(days=self.settings.tracked_message_ttl_days),
+            )
+            try:
+                embeds, state = await self.service.render(state, force=True)
+            except Exception as error:
+                self.metrics.interactions.labels("slash_mensa", "error").inc()
+                self.metrics.exceptions.labels("discord_interaction", type(error).__name__).inc()
+                self.metrics.interaction_duration.labels("slash_mensa").observe(
+                    time.perf_counter() - started
+                )
+                logger.exception("Slash command failed while loading menu")
+                await interaction.followup.send(
+                    "Der Speiseplan ist gerade nicht erreichbar. Bitte versuche es später erneut.",
+                    ephemeral=True,
+                )
+                return
+            message = await interaction.followup.send(
+                embeds=embeds,
+                view=self.menu_view,
+                wait=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            state = replace(
+                state,
+                message_id=message.id,
+                channel_id=message.channel.id,
+                guild_id=message.guild.id if message.guild else 0,
+            )
+            await self.repository.save_message(state)
+            self.metrics.tracked_messages.labels(MessageKind.REQUESTED.value).inc()
+            self.metrics.interactions.labels("slash_mensa", "success").inc()
+            self.metrics.interaction_duration.labels("slash_mensa").observe(
+                time.perf_counter() - started
+            )
+            logger.info(
+                "Slash command completed",
+                extra={
+                    "event": "interaction.completed",
+                    "interaction_id": interaction.id,
+                    "user_id": interaction.user.id,
+                    "guild_id": interaction.guild_id,
+                    "channel_id": interaction.channel_id,
+                    "message_id": message.id,
+                },
+            )
+
+        guild = discord.Object(id=self.settings.discord_guild_id)
+        self.tree.copy_global_to(guild=guild)
+        await self.tree.sync(guild=guild)
+
+    async def on_ready(self) -> None:
+        if self._ready_once:
+            return
+        self._ready_once = True
+        await self.repository.ping()
+        for kind, count in (await self.repository.count_active_messages()).items():
+            self.metrics.tracked_messages.labels(kind.value).set(count)
+        self.health.update(discord_connected=True)
+        self.scheduler.public_enabled = await self._validate_public_channel()
+        self.health.update(permissions_valid=self.scheduler.public_enabled)
+        await self.scheduler.reconcile()
+        self.scheduler.start()
+        self.metrics.mark_health(self.health)
+        logger.info(
+            "Discord client ready",
+            extra={
+                "event": "discord.ready",
+                "user": str(self.user),
+                "public_posting_enabled": self.scheduler.public_enabled,
+            },
+        )
+
+    async def on_disconnect(self) -> None:
+        self.health.update(discord_connected=False)
+        self.metrics.mark_health(self.health)
+        logger.warning("Discord disconnected", extra={"event": "discord.disconnected"})
+
+    async def on_resumed(self) -> None:
+        self.health.update(discord_connected=True)
+        self.metrics.mark_health(self.health)
+        logger.info("Discord session resumed", extra={"event": "discord.resumed"})
+
+    async def _validate_public_channel(self) -> bool:
+        channel = self.get_channel(self.settings.public_channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            logger.error("PUBLIC_CHANNEL_ID is not a guild text/announcement channel")
+            return False
+        if not channel.is_news():
+            logger.error("Configured public channel is not an announcement channel")
+            return False
+        member = channel.guild.me
+        if member is None:
+            logger.error("Could not resolve the bot guild member")
+            return False
+        permissions = channel.permissions_for(member)
+        required = {
+            "view_channel": permissions.view_channel,
+            "send_messages": permissions.send_messages,
+            "embed_links": permissions.embed_links,
+            "read_message_history": permissions.read_message_history,
+        }
+        missing = [name for name, available in required.items() if not available]
+        configured_emojis = (
+            self.settings.emoji_rating,
+            self.settings.emoji_previous,
+            self.settings.emoji_next,
+            self.settings.emoji_today,
+            self.settings.emoji_more,
+            self.settings.emoji_filter,
+            self.settings.emoji_nutrition,
+            self.settings.emoji_images,
+        )
+        uses_external_emojis = any(value.startswith("<") for value in configured_emojis)
+        if uses_external_emojis and not permissions.external_emojis:
+            missing.append("external_emojis")
+        if missing:
+            logger.error("Missing public channel permissions: %s", ", ".join(missing))
+            return False
+        if channel.permissions_for(channel.guild.default_role).send_messages:
+            logger.error("Public channel is not read-only for @everyone")
+            return False
+        return True
+
+    async def close(self) -> None:
+        self.health.update(shutting_down=True)
+        self.metrics.mark_health(self.health)
+        await self.scheduler.close()
+        await self.api.close()
+        await self.repository.close()
+        await super().close()
+        if self.observability_server:
+            self.observability_server.close()
