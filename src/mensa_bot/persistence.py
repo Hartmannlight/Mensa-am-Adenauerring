@@ -384,6 +384,7 @@ class Repository:
                             else None,
                         )
                     )
+                    await session.flush()
                     session.add_all(
                         [OfferingAllergenRow(**key, allergen=item.value) for item in meal.allergens]
                     )
@@ -423,6 +424,8 @@ class Repository:
                             for side in meal.sides
                         ]
                     )
+                    if meal.sides:
+                        await session.flush()
                     for side in meal.sides:
                         side_key = {**key, "side_id": side.id}
                         session.add_all(
