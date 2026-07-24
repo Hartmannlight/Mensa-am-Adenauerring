@@ -3,42 +3,139 @@ name: Container Beta
 on:
   push:
     branches: [beta]
-  workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: container-beta-${{ github.ref }}
+  group: container-beta
   cancel-in-progress: false
 
 jobs:
-  build-and-push:
-    name: build-and-push
+  quality:
+    name: quality
+    uses: ./.github/workflows/reusable-quality.yml
+
+  scan-and-publish:
+    name: scan-and-publish
+    needs: quality
+    if: github.ref == 'refs/heads/beta'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
 
     steps:
-      - name: Check out source
+      - name: Check out validated source
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
 
-      - name: Log in to GHCR
+      - name: Define lowercase image and immutable tag
+        shell: bash
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "IMAGE_NAME=ghcr.io/${owner}/mensa-am-adenauerring" >> "$GITHUB_ENV"
+          echo "IMMUTABLE_TAG=sha-${GITHUB_SHA}" >> "$GITHUB_ENV"
+
+      - name: Build staged image
+        env:
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build --pull \
+            --build-arg BUILD_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg BUILD_REVISION="$GITHUB_SHA" \
+            --build-arg BUILD_SOURCE="$SOURCE_URL" \
+            --tag mensa-beta:staged .
+
+      - name: Smoke-test exact staged image
+        run: |
+          docker run --detach --name mensa-beta-smoke --publish 19091:9091 \
+            mensa-beta:staged python -m mensa_bot.smoke
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:19091/health/ready; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              docker logs mensa-beta-smoke
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$(docker inspect --format '{{.Config.User}}' mensa-beta:staged)" = "10001:10001"
+
+      - name: Collect smoke logs
+        if: always()
+        run: docker logs mensa-beta-smoke > container-beta-smoke.log 2>&1 || true
+
+      - name: Remove smoke container
+        if: always()
+        run: docker rm --force mensa-beta-smoke || true
+
+      - name: Report all High and Critical image findings
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/workspace" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 \
+            --format json --output /workspace/trivy-beta-all.json mensa-beta:staged
+
+      - name: Fail on fixable High and Critical image findings
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 mensa-beta:staged
+
+      - name: Generate CycloneDX SBOM
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/workspace" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            image --format cyclonedx --output /workspace/sbom-beta.cdx.json \
+            mensa-beta:staged
+
+      - name: Log in to GHCR after all gates pass
         uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push beta image
-        uses: docker/build-push-action@ca877d9245402d1537745e0e356eab47c3520991 # v6.13.0
+      - name: Publish immutable image before beta alias
+        shell: bash
+        run: |
+          docker tag mensa-beta:staged "${IMAGE_NAME}:${IMMUTABLE_TAG}"
+          docker push "${IMAGE_NAME}:${IMMUTABLE_TAG}"
+          docker tag mensa-beta:staged "${IMAGE_NAME}:beta"
+          docker push "${IMAGE_NAME}:beta"
+
+      - name: Upload beta security evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          context: .
-          push: true
-          tags: ghcr.io/${{ github.repository_owner }}/mensa-am-adenauerring:beta
-          build-args: |
-            BUILD_CREATED=${{ github.run_started_at }}
-            BUILD_REVISION=${{ github.sha }}
-            BUILD_SOURCE=${{ github.server_url }}/${{ github.repository }}
+          name: container-beta-security-reports
+          path: |
+            container-beta-smoke.log
+            trivy-beta-all.json
+            sbom-beta.cdx.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Summarize publication
+        if: success()
+        shell: bash
+        run: |
+          {
+            echo "## Published validated beta image"
+            echo "- Source commit: \`${GITHUB_SHA}\`"
+            echo "- Immutable tag: \`${IMAGE_NAME}:${IMMUTABLE_TAG}\`"
+            echo "- Floating tag: \`${IMAGE_NAME}:beta\`"
+            echo "- Runtime smoke test: passed"
+            echo "- Fixable High/Critical gate: passed"
+            echo "- CycloneDX SBOM: uploaded as workflow artifact"
+          } >> "$GITHUB_STEP_SUMMARY"

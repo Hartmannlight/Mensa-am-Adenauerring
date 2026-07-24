@@ -1,0 +1,142 @@
+name: Reusable Quality Gate
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-container-gate:
+    name: quality-and-container-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:dc17045ccfd343b49600570ea734b9c4991cf1c3f3302e67df51e3b402dd55c4
+        env:
+          POSTGRES_DB: mensa
+          POSTGRES_USER: mensa
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mensa -d mensa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install pinned uv and Python
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: 0.11.21
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Validate and install lock state
+        run: |
+          uv lock --check
+          uv sync --locked --extra dev
+
+      - name: Format, lint, and type check
+        run: |
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked pyright
+
+      - name: Run tests with coverage
+        run: uv run --locked pytest --junitxml=junit.xml
+
+      - name: Validate Compose
+        run: |
+          mkdir -p ../shared/secrets
+          touch ../shared/secrets/mensa-adenauerring.env
+          docker compose -f deploy/docker-compose.yml config --quiet
+
+      - name: Scan repository configuration and secrets
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace:ro" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            fs --scanners misconfig,secret --severity HIGH,CRITICAL --exit-code 1 \
+            --skip-dirs /workspace/.git --skip-dirs /workspace/.venv /workspace
+
+      - name: Build candidate image
+        env:
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build --pull \
+            --build-arg BUILD_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg BUILD_REVISION="$GITHUB_SHA" \
+            --build-arg BUILD_SOURCE="$SOURCE_URL" \
+            --tag mensa-candidate:ci .
+
+      - name: Test database migration
+        run: |
+          docker run --rm --network host \
+            -e DATABASE_URL=postgresql+asyncpg://mensa:ci-only@127.0.0.1:5432/mensa \
+            mensa-candidate:ci alembic upgrade head
+
+      - name: Smoke-test runtime image and readiness endpoint
+        run: |
+          docker run --detach --name mensa-smoke --publish 19091:9091 \
+            mensa-candidate:ci python -m mensa_bot.smoke
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:19091/health/ready; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              docker logs mensa-smoke
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$(docker inspect --format '{{.Config.User}}' mensa-candidate:ci)" = "10001:10001"
+
+      - name: Collect smoke logs
+        if: always()
+        run: docker logs mensa-smoke > container-smoke.log 2>&1 || true
+
+      - name: Remove smoke container
+        if: always()
+        run: docker rm --force mensa-smoke || true
+
+      - name: Upload test and smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ci-reports
+          path: |
+            coverage.xml
+            junit.xml
+            container-smoke.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  python-312-compatibility:
+    name: python-3.12-compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install pinned uv and Python
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          version: 0.11.21
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Run locked test suite
+        run: |
+          uv sync --locked --extra dev
+          uv run --locked pytest

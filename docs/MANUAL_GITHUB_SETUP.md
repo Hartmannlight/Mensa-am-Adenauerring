@@ -1,14 +1,18 @@
 # Manual GitHub and registry setup
 
-The repository currently has no Git remote or initial commit. Complete these
-steps after creating the GitHub repository.
+The repository is connected to
+`https://github.com/Hartmannlight/Mensa-am-Adenauerring`. The legacy
+application remains on `master`; the replacement is developed on `beta`.
 
 ## 1. Connect and initialize the repository
 
-1. Create the intended GitHub repository.
-2. Add it as `origin` and push `main`.
-3. Confirm the repository URL is the intended GHCR namespace.
-4. Review package visibility before enabling container publication.
+1. Keep `master` unchanged until the replacement passes its test-guild
+   acceptance run.
+2. Use pull requests targeting `beta` for replacement-bot changes.
+3. Confirm package visibility for
+   `ghcr.io/hartmannlight/mensa-am-adenauerring`.
+4. During the final cutover, make the replacement branch the default before
+   enabling scheduled workflows and archiving the legacy branch.
 
 ## 2. Install Renovate
 
@@ -22,10 +26,10 @@ steps after creating the GitHub repository.
 
 No Renovate token or repository secret is required when using the GitHub App.
 
-## 3. Protect `main`
+## 3. Protect `beta`
 
 In **Settings → Rules → Rulesets**, create an active branch ruleset targeting
-`main`:
+`beta`:
 
 - require a pull request;
 - require status checks;
@@ -36,8 +40,8 @@ In **Settings → Rules → Rulesets**, create an active branch ruleset targetin
 
 After each workflow has run successfully once, require:
 
-- `CI / quality-and-container-gate`
-- `CI / python-3.12-compatibility`
+- `CI / quality / quality-and-container-gate`
+- `CI / quality / python-3.12-compatibility`
 - `Dependency Review / dependency-review`
 
 Do not require CodeQL until it has a stable run history. Enable repository
@@ -80,20 +84,20 @@ limitation before enabling any automerge.
 Enable GitHub private vulnerability reporting. The disclosure link should be:
 `https://github.com/OWNER/REPOSITORY/security/advisories/new`.
 
-## 6. Confirm GHCR before publication
+## 6. Verify GHCR publication
 
-Container publication remains disabled until the owner explicitly confirms
-`ghcr.io/OWNER/REPOSITORY` as the destination.
-
-After enabling it:
+The beta workflow publishes to
+`ghcr.io/hartmannlight/mensa-am-adenauerring` after all gates pass:
 
 1. use `GITHUB_TOKEN`, not a PAT;
 2. choose public/private package visibility intentionally;
-3. retain all semantic release tags and enough immutable rebuild tags for
-   rollback;
+3. retain the immutable `sha-<commit>` tags needed for rollback;
 4. test pulling an immutable digest as the intended consumer;
-5. verify SBOM and provenance with `gh attestation verify`;
-6. confirm a failing candidate never creates/moves `latest`.
+5. download and inspect the CycloneDX SBOM artifact;
+6. confirm a failing candidate never creates or moves `beta`.
+
+Provenance attestation is still pending and is required before stable or
+semantic release tags are introduced.
 
 ## 7. Host maintenance
 

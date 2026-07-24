@@ -2,20 +2,16 @@
 
 ## Select the previous known-good image
 
-1. Open the last successful `Container Release` workflow summary.
-2. Copy the immutable image digest recorded there.
-3. Verify its provenance before use:
+1. Open the last successful `Container Beta` workflow summary.
+2. Select its immutable `sha-<commit>` image and resolve the registry digest.
+3. Download the matching CycloneDX SBOM and Trivy report artifacts.
+4. Confirm that the workflow's quality gate, exact-image smoke test, and
+   vulnerability gate passed.
 
-   ```bash
-   gh attestation verify oci://ghcr.io/OWNER/REPOSITORY@sha256:DIGEST \
-     --owner OWNER
-   ```
-
-4. Confirm that the matching workflow's smoke test and vulnerability gate
-   passed.
-
-Do not infer a rollback target from `latest`; inspect the deployment history or
-previous successful workflow.
+Registry-associated provenance attestation is not implemented for beta images
+yet. Do not claim or infer provenance beyond the source commit label and
+workflow evidence. Do not infer a rollback target from the moving `beta` tag;
+inspect the deployment history and previous successful workflow.
 
 ## Roll back Compose without deleting tags
 
@@ -24,7 +20,7 @@ Set an immutable reference in the deployment override:
 ```yaml
 services:
   bot:
-    image: ghcr.io/OWNER/REPOSITORY@sha256:DIGEST
+    image: ghcr.io/hartmannlight/mensa-am-adenauerring@sha256:DIGEST
 ```
 
 Then let an operator perform the environment-specific pull and recreation:
@@ -46,9 +42,9 @@ failed digest for incident analysis.
 
 ## Stop a bad floating-tag rollout
 
-1. Stop any host automation that automatically pulls `latest`.
+1. Stop any host automation that automatically pulls `beta`.
 2. Pin affected deployments to the last known-good digest.
-3. Disable the `Container Release` workflow if it might move tags again.
+3. Disable the `Container Beta` workflow if it might move tags again.
 4. Open an incident issue with the bad digest and source commit.
 5. Publish a corrected immutable image; do not overwrite the bad full release
    tag.

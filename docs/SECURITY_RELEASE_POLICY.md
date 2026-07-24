@@ -46,15 +46,16 @@ Renovate must never bypass branch protection.
 
 ## Required checks
 
-After the workflows have completed successfully at least once, protect `main`
+After the workflows have completed successfully at least once, protect `beta`
 with these exact checks:
 
-- `CI / quality-and-container-gate`
-- `CI / python-3.12-compatibility`
+- `CI / quality / quality-and-container-gate`
+- `CI / quality / python-3.12-compatibility`
 - `Dependency Review / dependency-review`
 
 CodeQL is initially advisory until it has a reliable run history. It runs on
-relevant pull requests, pushes to `main`, and Wednesdays at 04:41 UTC.
+relevant pull requests and pushes to `beta`. Its scheduled run becomes active
+when the new application branch is made the repository default branch.
 
 The quality gate validates the lock, formatting, linting, typing, tests,
 coverage, Compose, repository misconfiguration/secrets, a production image
@@ -85,32 +86,33 @@ runtime image is multi-stage, non-root, read-only under Compose, drops all
 capabilities, uses `no-new-privileges`, and writes only to the declared `/tmp`
 tmpfs. No OS packages are currently installed.
 
-A weekly clean candidate rebuild is intended for Monday at 03:23 UTC after the
-container publication workflow is explicitly approved. A rebuild is not a
-substitute for Renovate digest updates.
+A weekly clean candidate rebuild is intended for Monday at 03:23 UTC. GitHub
+only schedules workflows from the default branch, so this schedule becomes
+active during the controlled cutover from the legacy `master` branch to
+`beta`. Until then, maintainers run the candidate workflow manually. A rebuild
+is not a substitute for Renovate digest updates.
 
 ## Registry and tag semantics
 
-The intended registry is GHCR under the repository namespace. It is not enabled
-until the repository owner confirms the GitHub remote and package destination.
+The approved beta registry is
+`ghcr.io/hartmannlight/mensa-am-adenauerring`.
 
-When enabled:
-
-- `sha-<commit>-r<run>.<attempt>` is immutable and always published first;
-- `v0.2.0-r<date>.<run>.<attempt>` identifies a weekly rebuild;
-- a full `v0.2.0` release tag is immutable and must never be overwritten;
-- `0` and `0.2` are floating compatibility tags for tagged releases;
-- `latest` means only the latest successfully validated image;
-- `stable` is not used while the project is pre-1.0.
+- `sha-<40-character-commit>` is immutable and is published first;
+- `beta` moves only after the quality gate, runtime smoke test, and fixable
+  High/Critical vulnerability gate pass;
+- `latest`, `stable`, and release compatibility tags are not published by the
+  beta workflow.
 
 Operators needing reproducibility must deploy by digest. Publishing an image
 does not deploy it.
 
 ## SBOM, provenance, and notifications
 
-Each published immutable image must have a CycloneDX SBOM and GitHub/Sigstore
-build-provenance attestation associated with its digest before floating tags
-move. Failed checks never publish or move tags.
+Every beta build produces a CycloneDX SBOM and full High/Critical report as
+30-day workflow artifacts before publishing. Registry-associated provenance
+attestation is not implemented yet and must not be claimed in release notes.
+It is required before introducing stable or semantic release tags. Failed
+quality, smoke, or vulnerability gates never publish or move `beta`.
 
 Failures remain visible through GitHub Actions and normal GitHub notifications.
 No webhook secret is required by default. Optional failure webhooks should only

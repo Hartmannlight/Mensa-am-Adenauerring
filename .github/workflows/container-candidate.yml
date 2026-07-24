@@ -2,7 +2,7 @@ name: Container Candidate
 
 on:
   push:
-    branches: [main]
+    branches: [beta]
   schedule:
     - cron: "23 03 * * 1"
   workflow_dispatch:
@@ -120,6 +120,7 @@ jobs:
             echo "- Runtime smoke test: passed"
             echo "- Fixable High/Critical gate: passed"
             echo "- SBOM: generated as workflow artifact"
-            echo "- Registry publication: intentionally disabled pending GHCR approval"
+            echo "- Candidate publication: intentionally disabled"
+            echo "- Beta publication: handled only by the gated Container Beta workflow"
             echo "- Production deployment: not performed"
           } >> "$GITHUB_STEP_SUMMARY"
