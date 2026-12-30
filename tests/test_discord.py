@@ -73,7 +73,8 @@ def test_sharing_json_does_not_expose_webhook_or_database():
     assert "hidden" not in output and "user:pass" not in output
 
 
-async def test_slash_response_links_requester_without_notification(monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_slash_response_links_requester_without_notification(monkeypatch, legacy):
     from tests.test_models import make_snapshot
 
     config = settings()
@@ -84,6 +85,8 @@ async def test_slash_response_links_requester_without_notification(monkeypatch):
         monkeypatch.setattr(bot.repository, "save_message", AsyncMock())
         await bot.setup_hook()
         command = bot.tree.get_command("mensa", guild=discord.Object(id=1))
+        if legacy:
+            command = bot.tree.get_command("mensa").get_command("embed")
         interaction = Mock(channel=channel(), guild_id=1, channel_id=2, id=3)
         interaction.user.id = 42
         interaction.response.defer = AsyncMock()

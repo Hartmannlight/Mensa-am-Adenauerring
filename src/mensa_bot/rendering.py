@@ -11,7 +11,7 @@ import discord
 from mensa_ka.models import Canteen, DailySnapshot, Line, Meal
 
 from .config import Settings
-from .domain import TrackedMessage, filtered_canteen, split_lines
+from .domain import TrackedMessage, closed_for_day, filtered_canteen, split_lines
 
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 MAX_MESSAGE_EMBED_CHARS = 5_800
@@ -31,6 +31,11 @@ class MenuRenderer:
         canteen = snapshot.find_canteen(self.settings.mensa_canteen_id)
         if canteen is None:
             return [self._missing_canteen(snapshot.service_date, state, now)]
+        if closed_for_day(canteen):
+            embed = self._base_embed(canteen.name, snapshot.service_date, state, now)
+            embed.description = "**Die Mensa ist an diesem Tag geschlossen.**"
+            embed.color = self.settings.parse_color(self.settings.embed_color_closed)
+            return [embed]
         canteen = filtered_canteen(canteen, state.filters)
         standard, extra = split_lines(canteen, self.settings.standard_line_ids)
         main = self._base_embed(canteen.name, snapshot.service_date, state, now)
@@ -199,6 +204,8 @@ class MenuRenderer:
             )
 
     def _meal_row(self, meal: Meal) -> str:
+        if meal.name.strip().casefold() == "geschlossen":
+            return "Geschlossen"
         price = meal.price.euros_for(self.settings.price_group)
         rating = (
             f"{self.settings.emoji_rating} {meal.ratings.average_rating:.1f} "

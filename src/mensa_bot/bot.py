@@ -84,84 +84,28 @@ class MensaBot(discord.Client):
             )
         self.add_view(self.menu_view)
 
+        guild = discord.Object(id=self.settings.discord_guild_id)
+
         @self.tree.command(
-            name="mensa", description="Zeigt den Speiseplan der Mensa am Adenauerring."
+            name="mensa", description="Zeigt den Speiseplan der Mensa am Adenauerring.", guild=guild
         )
         async def mensa(interaction: discord.Interaction) -> None:
-            started = time.perf_counter()
-            if not can_update(interaction.channel, self.settings.discord_guild_id):
-                logger.warning(
-                    "Cannot maintain menu in this channel",
-                    extra={
-                        "event": "interaction.channel_unavailable",
-                        "channel_id": interaction.channel_id,
-                    },
-                )
-                await interaction.response.send_message(
-                    "Bitte nutze einen Textkanal, in dem ich Nachrichten und Embeds senden "
-                    "und den Verlauf lesen kann.",
-                    ephemeral=True,
-                )
-                return
-            await interaction.response.defer(thinking=True)
-            now = self.service.now()
-            state = TrackedMessage(
-                message_id=0,
-                channel_id=interaction.channel_id or 0,
-                guild_id=interaction.guild_id or 0,
-                kind=MessageKind.REQUESTED,
-                service_date=now.date(),
-                owner_user_id=interaction.user.id,
-                created_at=datetime.now(UTC),
-                expires_at=datetime.now(UTC)
-                + timedelta(days=self.settings.tracked_message_ttl_days),
-            )
-            try:
-                embeds, state = await self.service.render(state, force=True)
-            except Exception as error:
-                self.metrics.interactions.labels("slash_mensa", "error").inc()
-                self.metrics.exceptions.labels("discord_interaction", type(error).__name__).inc()
-                self.metrics.interaction_duration.labels("slash_mensa").observe(
-                    time.perf_counter() - started
-                )
-                logger.exception("Slash command failed while loading menu")
-                await interaction.followup.send(
-                    "Der Speiseplan ist gerade nicht erreichbar. Bitte versuche es später erneut.",
-                    ephemeral=True,
-                )
-                return
-            message = await interaction.followup.send(
-                content=f"Angefragt von <@{interaction.user.id}>",
-                allowed_mentions=discord.AllowedMentions.none(),
-                silent=True,
-                embeds=embeds,
-                view=self.menu_view,
-                wait=True,
-            )
-            state = replace(
-                state,
-                message_id=message.id,
-                channel_id=message.channel.id,
-                guild_id=message.guild.id if message.guild else 0,
-            )
-            await self.repository.save_message(state)
-            self.metrics.tracked_messages.labels(MessageKind.REQUESTED.value).inc()
-            self.metrics.interactions.labels("slash_mensa", "success").inc()
-            self.metrics.interaction_duration.labels("slash_mensa").observe(
-                time.perf_counter() - started
-            )
-            logger.info(
-                "Slash command completed",
-                extra={
-                    "event": "interaction.completed",
-                    "interaction_id": interaction.id,
-                    "guild_id": interaction.guild_id,
-                    "channel_id": interaction.channel_id,
-                    "message_id": message.id,
-                },
-            )
+            await self._send_menu(interaction, 0)
 
-            await self.moderation.record(interaction.user.id, message.jump_url)
+        # The previous deployment registered /mensa embed globally. Handle existing
+        # clients locally without changing global commands on other servers.
+        legacy = app_commands.Group(name="mensa", description="Früherer Mensa-Befehl")
+
+        @legacy.command(name="embed")
+        async def embed(interaction: discord.Interaction, days_ahead: int = 0) -> None:
+            if not 0 <= days_ahead <= 30:
+                await interaction.response.send_message(
+                    "Bitte wähle zwischen 0 und 30 Tagen im Voraus.", ephemeral=True
+                )
+                return
+            await self._send_menu(interaction, days_ahead)
+
+        self.tree.add_command(legacy)
 
         @self.tree.error
         async def command_error(
@@ -178,9 +122,101 @@ class MensaBot(discord.Client):
                 },
             )
 
-        guild = discord.Object(id=self.settings.discord_guild_id)
-        self.tree.copy_global_to(guild=guild)
+            if not interaction.response.is_done() and not interaction.is_expired():
+                try:
+                    await interaction.response.send_message(
+                        "Der Befehl konnte nicht ausgeführt werden. Bitte nutze /mensa.",
+                        ephemeral=True,
+                    )
+                except discord.HTTPException as failure:
+                    logger.warning(
+                        "Cannot acknowledge command",
+                        extra={"event": "interaction.ack_failed", "discord_code": failure.code},
+                    )
+
         await self.tree.sync(guild=guild)
+
+    async def _send_menu(self, interaction: discord.Interaction, days_ahead: int) -> None:
+        logger.info(
+            "Menu requested",
+            extra={
+                "event": "interaction.received",
+                "interaction_id": interaction.id,
+                "channel_id": interaction.channel_id,
+            },
+        )
+        started = time.perf_counter()
+        if not can_update(interaction.channel, self.settings.discord_guild_id):
+            logger.warning(
+                "Cannot maintain menu in this channel",
+                extra={
+                    "event": "interaction.channel_unavailable",
+                    "channel_id": interaction.channel_id,
+                },
+            )
+            await interaction.response.send_message(
+                "Bitte nutze einen Textkanal, in dem ich Nachrichten und Embeds senden "
+                "und den Verlauf lesen kann.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer(thinking=True)
+        now = self.service.now()
+        state = TrackedMessage(
+            message_id=0,
+            channel_id=interaction.channel_id or 0,
+            guild_id=interaction.guild_id or 0,
+            kind=MessageKind.REQUESTED,
+            service_date=now.date() + timedelta(days=days_ahead),
+            owner_user_id=interaction.user.id,
+            created_at=datetime.now(UTC),
+            expires_at=datetime.now(UTC) + timedelta(days=self.settings.tracked_message_ttl_days),
+        )
+        try:
+            embeds, state = await self.service.render(state, force=True)
+        except Exception as error:
+            self.metrics.interactions.labels("slash_mensa", "error").inc()
+            self.metrics.exceptions.labels("discord_interaction", type(error).__name__).inc()
+            self.metrics.interaction_duration.labels("slash_mensa").observe(
+                time.perf_counter() - started
+            )
+            logger.exception("Slash command failed while loading menu")
+            await interaction.followup.send(
+                "Der Speiseplan ist gerade nicht erreichbar. Bitte versuche es später erneut.",
+                ephemeral=True,
+            )
+            return
+        message = await interaction.followup.send(
+            content=f"Angefragt von <@{interaction.user.id}>",
+            allowed_mentions=discord.AllowedMentions.none(),
+            silent=True,
+            embeds=embeds,
+            view=self.menu_view,
+            wait=True,
+        )
+        state = replace(
+            state,
+            message_id=message.id,
+            channel_id=message.channel.id,
+            guild_id=message.guild.id if message.guild else 0,
+        )
+        await self.repository.save_message(state)
+        self.metrics.tracked_messages.labels(MessageKind.REQUESTED.value).inc()
+        self.metrics.interactions.labels("slash_mensa", "success").inc()
+        self.metrics.interaction_duration.labels("slash_mensa").observe(
+            time.perf_counter() - started
+        )
+        logger.info(
+            "Slash command completed",
+            extra={
+                "event": "interaction.completed",
+                "interaction_id": interaction.id,
+                "guild_id": interaction.guild_id,
+                "channel_id": interaction.channel_id,
+                "message_id": message.id,
+            },
+        )
+        await self.moderation.record(interaction.user.id, message.jump_url)
 
     async def on_ready(self) -> None:
         await self.repository.ping()

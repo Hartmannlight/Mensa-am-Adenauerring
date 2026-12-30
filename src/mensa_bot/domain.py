@@ -94,6 +94,11 @@ def next_weekdays(start: date, count: int) -> tuple[date, ...]:
     return tuple(values)
 
 
+def closed_for_day(canteen: Canteen) -> bool:
+    meals = [meal for line in canteen.lines for meal in line.meals]
+    return bool(meals) and all(meal.name.strip().casefold() == "geschlossen" for meal in meals)
+
+
 def meal_matches(meal: Meal, filters: tuple[FilterKind, ...]) -> bool:
     types = meal.food_types
     for selected in filters:

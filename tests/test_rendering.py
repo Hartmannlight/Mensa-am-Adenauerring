@@ -58,3 +58,26 @@ def test_filter_state_is_visible_and_extra_embed_is_optional() -> None:
     )
     assert "Nur vegan" in embeds[0].description
     assert len(embeds) == 2
+
+
+def test_closed_day_is_not_an_offer_with_price_and_rating():
+    from dataclasses import replace
+
+    snapshot = make_snapshot()
+    canteen = snapshot.canteens[0]
+    line = canteen.lines[0]
+    meal = replace(line.meals[0], name="Geschlossen")
+    canteen = replace(canteen, lines=(replace(line, meals=(meal,)),))
+    snapshot = replace(snapshot, canteens=(canteen,))
+    state = TrackedMessage(
+        message_id=1,
+        channel_id=2,
+        guild_id=1,
+        kind=MessageKind.REQUESTED,
+        service_date=snapshot.service_date,
+    )
+    embed = MenuRenderer(settings()).render(
+        snapshot, state, datetime(2026, 6, 30, 10, tzinfo=ZoneInfo("Europe/Berlin"))
+    )[0]
+    assert "geschlossen" in embed.description
+    assert not embed.fields

@@ -14,7 +14,7 @@ import discord
 from mensa_ka import AsyncMensaApiClient, DailySnapshot, MensaApiError
 
 from .config import Settings
-from .domain import MessageKind, TrackedMessage, next_weekdays
+from .domain import MessageKind, TrackedMessage, closed_for_day, next_weekdays
 from .observability import HealthState, Metrics
 from .persistence import Repository
 from .rendering import MenuRenderer
@@ -199,7 +199,11 @@ class BotService:
             return
         snapshot = await self.snapshot(today, force=True)
         canteen = snapshot.find_canteen(self.settings.mensa_canteen_id)
-        if canteen is None or not any(line.meals for line in canteen.lines):
+        if (
+            canteen is None
+            or closed_for_day(canteen)
+            or not any(line.meals for line in canteen.lines)
+        ):
             logger.info("No public post created: no menu for %s", today)
             self.metrics.public_posts.labels("skipped_no_menu").inc()
             return
@@ -312,6 +316,10 @@ class BotService:
                 now.date(),
             )
             due = state is None
+            if due and (snapshot := await self.repository.get_snapshot(now.date())):
+                canteen = snapshot.find_canteen(self.settings.mensa_canteen_id)
+                if canteen and closed_for_day(canteen):
+                    due = False
         self.metrics.public_post_due.set(int(due))
         if due:
             logger.warning(
