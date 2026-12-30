@@ -81,7 +81,7 @@ async def test_combined_pizza_and_salad_and_private_diet():
     extra = LineDetails(lines, settings(), group="extra")
     assert not any(isinstance(i, discord.ui.Select) for i in extra.walk_children())
     assert all(m.name in str(extra.to_components()) for m in (vegan, pork))
-    assert "Danke an alle" in str(extra.to_components())
+    assert "github.com/kronos-et-al/MensaApp" in str(extra.to_components())
     diet = LineDetails(lines, settings(), group="diet")
     assert "Salat" in str(diet.to_components())
     assert "Pizza Schinken" not in str(diet.to_components())
@@ -130,3 +130,18 @@ async def test_shared_card_groups_prices_and_only_adds_navigation_for_requests()
         "Heute",
         "Weiter",
     ]
+
+
+async def test_late_service_notice_does_not_show_an_unrelated_photo():
+    from dataclasses import replace
+
+    from mensa_bot.layout import LineDetails
+    from tests.test_models import make_snapshot
+
+    line = make_snapshot().canteens[0].lines[0]
+    meal = replace(line.meals[0], name="Spätausgabe 14:00 bis 14:30 Info direkt an der Ausgabe")
+    panel = LineDetails([replace(line, name="Buffet", meals=(meal,))], settings())
+    payload = str(panel.to_components())
+    assert "14:30" in payload
+    assert meal.images[0].url not in payload
+    assert "github.com/kronos-et-al/MensaApp" not in payload

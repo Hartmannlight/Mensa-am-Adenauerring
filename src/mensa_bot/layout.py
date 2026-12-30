@@ -128,13 +128,15 @@ def add_dishes(
         if i and first and spare >= 3:
             box.add_item(ui.Separator())
             spare -= 1
-        if meal.images and spare >= 2:
+        # The API attaches a generic photo even when the late offering is unknown.
+        late_notice = meal.name.lstrip().casefold().startswith("spätausgabe")
+        if meal.images and not late_notice and spare >= 2:
             has_photo = True
             box.add_item(
                 ui.Section(
                     text,
                     accessory=ui.Thumbnail(
-                        meal.images[0].url, description=meal.name[:210] + " · Foto via mensa-ka.de"
+                        meal.images[0].url, description=meal.name[:210] + " · Foto via Mensa-KA"
                     ),
                 )
             )
@@ -143,7 +145,7 @@ def add_dishes(
     if has_photo:
         box.add_item(
             ui.TextDisplay(
-                "-# Fotos via [Mensa KA](https://mensa-ka.de/) · Danke an alle, die Fotos teilen!"
+                "-# Danke an [Mensa-KA](https://github.com/kronos-et-al/MensaApp) für die Fotos!"
             )
         )
     if not entries:
