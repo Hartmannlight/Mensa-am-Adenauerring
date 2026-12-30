@@ -21,10 +21,9 @@
    └── README.md
    ```
 
-3. `docs/mensa-adenauerring.env.example` wird als Ausgangspunkt nach
-   `/opt/docker/shared/secrets/mensa-adenauerring.env` kopiert. Die Zieldatei
-   darf nicht versioniert werden. Dateirechte auf den zuständigen
-   Betriebsbenutzer begrenzen.
+3. Alle drei Vorlagen `docs/mensa-adenauerring*.env.example` ohne die Endung
+   `.example` nach `/opt/docker/shared/secrets/` kopieren. Für die Aufteilung
+   siehe [Umstieg](docs/UMSTIEG.md). Dateirechte auf den Betriebsbenutzer begrenzen.
 
 4. Vor dem Kopieren in `deploy/docker-compose.yml` das Bot-Image auf den
    veröffentlichten,
@@ -60,7 +59,7 @@ dem zentral vorgesehenen Verfahren neu laden.
 ## Konfigurationsänderungen
 
 Nach einer Änderung an
-`/opt/docker/shared/secrets/mensa-adenauerring.env`:
+`/opt/docker/shared/secrets/mensa-adenauerring*.env`:
 
 ```bash
 docker compose run --rm migrate

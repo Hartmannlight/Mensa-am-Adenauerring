@@ -6,8 +6,8 @@ Produktiver Stack für den Discord-Bot. Dieser Ordner ist vollständig nach
 Voraussetzungen:
 
 - externes Docker-Netzwerk `monitoring`;
-- zentrale Secret-Datei
-  `/opt/docker/shared/secrets/mensa-adenauerring.env`;
+- drei getrennte Secret-Dateien
+  `/opt/docker/shared/secrets/mensa-adenauerring*.env`;
 - veröffentlichtes Bot-Image; für Produktion in `docker-compose.yml` per
   Digest pinnen.
 

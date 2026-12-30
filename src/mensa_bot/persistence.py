@@ -529,6 +529,12 @@ class Repository:
                     )
                 )
             ).all()
+            await session.execute(
+                delete(TrackedMessageRow).where(
+                    TrackedMessageRow.kind == MessageKind.REQUESTED.value,
+                    (TrackedMessageRow.expires_at <= now) | TrackedMessageRow.active.is_(False),
+                )
+            )
             for row in rows:
                 row.active = False
         return tuple(_to_state(row) for row in rows)
@@ -537,7 +543,9 @@ class Repository:
     async def deactivate_message(self, message_id: int) -> None:
         async with self.sessions.begin() as session:
             row = await session.get(TrackedMessageRow, message_id)
-            if row:
+            if row and row.kind == MessageKind.REQUESTED.value:
+                await session.delete(row)
+            elif row:
                 row.active = False
 
     @asynccontextmanager

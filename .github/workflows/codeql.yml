@@ -2,7 +2,7 @@ name: CodeQL
 
 on:
   pull_request:
-    branches: [beta]
+    branches: [beta, master]
     paths:
       - "src/**"
       - ".github/workflows/**"
@@ -11,7 +11,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
   push:
-    branches: [beta]
+    branches: [beta, master]
   schedule:
     - cron: "41 04 * * 3"
   workflow_dispatch:

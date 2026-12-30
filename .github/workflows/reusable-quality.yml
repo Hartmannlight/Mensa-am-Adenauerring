@@ -56,7 +56,7 @@ jobs:
       - name: Validate Compose
         run: |
           mkdir -p ../shared/secrets
-          touch ../shared/secrets/mensa-adenauerring.env
+          touch ../shared/secrets/mensa-adenauerring{,-postgres,-database}.env
           docker compose -f deploy/docker-compose.yml config --quiet
 
       - name: Scan repository configuration and secrets
@@ -82,6 +82,11 @@ jobs:
           docker run --rm --network host \
             -e DATABASE_URL=postgresql+asyncpg://mensa:ci-only@127.0.0.1:5432/mensa \
             mensa-candidate:ci alembic upgrade head
+
+      - name: Verify snapshot persistence and user data expiry
+        env:
+          MENSA_TEST_DATABASE_URL: postgresql+asyncpg://mensa:ci-only@127.0.0.1:5432/mensa
+        run: uv run --locked pytest --no-cov tests/test_postgres.py
 
       - name: Smoke-test runtime image and readiness endpoint
         run: |

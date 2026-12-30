@@ -11,8 +11,7 @@ application remains on `master`; the replacement is developed on `beta`.
 2. Use pull requests targeting `beta` for replacement-bot changes.
 3. Confirm package visibility for
    `ghcr.io/hartmannlight/mensa-am-adenauerring`.
-4. During the final cutover, make the replacement branch the default before
-   enabling scheduled workflows and archiving the legacy branch.
+4. Merge the reviewed beta into master. Keep master as the default branch.
 
 ## 2. Install Renovate
 
@@ -26,10 +25,10 @@ application remains on `master`; the replacement is developed on `beta`.
 
 No Renovate token or repository secret is required when using the GitHub App.
 
-## 3. Protect `beta`
+## 3. Protect `beta` and `master`
 
 In **Settings → Rules → Rulesets**, create an active branch ruleset targeting
-`beta`:
+`beta` and `master`:
 
 - require a pull request;
 - require status checks;

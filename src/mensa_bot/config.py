@@ -29,13 +29,17 @@ DEFAULT_STANDARD_LINES = ",".join(
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+        hide_input_in_errors=True,
     )
 
-    discord_token: SecretStr = Field(alias="DISCORD_TOKEN")
-    discord_guild_id: int = Field(alias="DISCORD_GUILD_ID")
-    public_channel_id: int = Field(alias="PUBLIC_CHANNEL_ID")
-    database_url: str = Field(alias="DATABASE_URL")
+    discord_token: SecretStr = Field(alias="DISCORD_TOKEN", min_length=1)
+    discord_guild_id: int = Field(alias="DISCORD_GUILD_ID", gt=0)
+    public_channel_id: int = Field(alias="PUBLIC_CHANNEL_ID", gt=0)
+    database_url: str = Field(alias="DATABASE_URL", repr=False)
     mensa_api_url: str = Field("https://api.mensa-ka.de/", alias="MENSA_API_URL")
     mensa_client_id: UUID | None = Field(None, alias="MENSA_CLIENT_ID")
     mensa_canteen_id: UUID = Field(DEFAULT_CANTEEN_ID, alias="MENSA_CANTEEN_ID")

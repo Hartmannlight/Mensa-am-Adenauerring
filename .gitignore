@@ -15,3 +15,7 @@ container-smoke.log
 sbom.cdx.json
 trivy-*.json
 .uv-cache/
+
+*.env
+.env.*
+!*.env.example

@@ -1,14 +1,14 @@
-name: Container Beta
+name: Container Publish
 
 on:
   push:
-    branches: [beta]
+    branches: [beta, master]
 
 permissions:
   contents: read
 
 concurrency:
-  group: container-beta
+  group: container-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -19,7 +19,6 @@ jobs:
   scan-and-publish:
     name: scan-and-publish
     needs: quality
-    if: github.ref == 'refs/heads/beta'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -106,11 +105,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish immutable image before beta alias
+      - name: Publish immutable image before channel alias
         shell: bash
         run: |
           docker tag mensa-beta:staged "${IMAGE_NAME}:${IMMUTABLE_TAG}"
           docker push "${IMAGE_NAME}:${IMMUTABLE_TAG}"
+      - name: Move beta alias only on beta
+        if: github.ref == 'refs/heads/beta'
+        run: |
           docker tag mensa-beta:staged "${IMAGE_NAME}:beta"
           docker push "${IMAGE_NAME}:beta"
 
@@ -131,10 +133,9 @@ jobs:
         shell: bash
         run: |
           {
-            echo "## Published validated beta image"
+            echo "## Published validated image"
             echo "- Source commit: \`${GITHUB_SHA}\`"
             echo "- Immutable tag: \`${IMAGE_NAME}:${IMMUTABLE_TAG}\`"
-            echo "- Floating tag: \`${IMAGE_NAME}:beta\`"
             echo "- Runtime smoke test: passed"
             echo "- Fixable High/Critical gate: passed"
             echo "- CycloneDX SBOM: uploaded as workflow artifact"

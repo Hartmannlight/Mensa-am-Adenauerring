@@ -1,8 +1,6 @@
 name: Container Candidate
 
 on:
-  push:
-    branches: [beta]
   schedule:
     - cron: "23 03 * * 1"
   workflow_dispatch:

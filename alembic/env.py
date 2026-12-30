@@ -18,7 +18,7 @@ database_url = os.environ.get("DATABASE_URL")
 if database_url:
     config.set_main_option(
         "sqlalchemy.url",
-        database_url.replace("postgresql://", "postgresql+asyncpg://", 1),
+        database_url.replace("postgresql://", "postgresql+asyncpg://", 1).replace("%", "%%"),
     )
 
 target_metadata = Base.metadata

@@ -5,6 +5,8 @@ Die Daten stammen ausschließlich aus der öffentlichen GraphQL-API
 [`api.mensa-ka.de`](https://api.mensa-ka.de/); ein HTML-Scraper wird nicht mehr
 benötigt.
 
+[Umstieg, Discord-Rechte und Abnahme](docs/UMSTIEG.md)
+
 ## Funktionen
 
 - genau ein Slash Command: `/mensa`
@@ -48,15 +50,13 @@ Der Stack erfüllt dabei folgende Betriebsanforderungen:
 - keine direkten Host-Portfreigaben;
 - Bot-Metriken ausschließlich im externen Netzwerk `monitoring`;
 - Datenbank und Migration ausschließlich im lokalen, internen Netzwerk;
-- zentrale Raw-Env-Datei
-  `/opt/docker/shared/secrets/mensa-adenauerring.env`;
+- drei getrennte Raw-Env-Dateien unter `/opt/docker/shared/secrets/`;
 - explizite Abbildung von `SECRET__...` und `CONFIG__...` auf die vom Image
   erwarteten Variablen;
 - explizite Watchtower-Entscheidung für jeden Service.
 
-Eine Vorlage für die zentrale Env-Datei liegt unter
-[`docs/mensa-adenauerring.env.example`](docs/mensa-adenauerring.env.example).
-Sie wird nicht in den Stack-Ordner kopiert oder versioniert. Das
+Die drei Vorlagen `docs/mensa-adenauerring*.env.example` ohne die Endung
+`.example` ablegen und nur für den Betriebsbenutzer lesbar machen. Das
 Datenbankpasswort in `SECRET__...__DATABASE_URL` muss URL-kodiert sein; der
 separate PostgreSQL-Wert bleibt das unveränderte Passwort.
 
@@ -188,21 +188,12 @@ durchlaufen gelockte Tests, Format/Lint, Typecheck, Coverage, Alembic gegen
 PostgreSQL, Container-Smoke-Test, Dependency Review und CodeQL. Basisimages und
 Actions sind über vollständige Digests beziehungsweise Commit-SHAs gepinnt.
 
-Pull Requests gegen `beta` durchlaufen das wiederverwendbare Quality-Gate.
-Ein Push auf `beta` veröffentlicht erst dann ein Image, wenn dieselben Tests,
-Migrationen und Container-Smoke-Tests sowie der Trivy-Image-Scan erfolgreich
-waren. Dabei werden zuerst der unveränderliche Tag `sha-<commit>` und danach
-der bewegliche Tag `beta` nach
-`ghcr.io/hartmannlight/mensa-am-adenauerring` gepusht. Eine CycloneDX-SBOM und
-die vollständigen Scan-Ergebnisse bleiben 30 Tage als Workflow-Artefakte
-erhalten.
-
-Die bisherige Anwendung liegt weiterhin auf dem GitHub-Default-Branch
-`master`; der Neubau wird auf `beta` entwickelt. Zeitgesteuerte GitHub
-Workflows laufen erst automatisch, nachdem `beta` beim kontrollierten Cutover
-zum Default-Branch gemacht wurde. Bis dahin kann der Candidate-Scan manuell
-gestartet werden; jeder Beta-Publish enthält unabhängig davon sein eigenes
-Security-Gate.
+Pull Requests gegen `beta` und `master` durchlaufen das Quality-Gate.
+Pushes auf beide Branches veröffentlichen nach Tests und Trivy-Prüfung
+`ghcr.io/hartmannlight/mensa-am-adenauerring:sha-<commit>`. Nur `beta`
+aktualisiert zusätzlich den gleichnamigen Tag. Für Produktion den Digest
+festlegen. Ein Build startet kein Deployment. Der wöchentliche Scan läuft
+nach dem Merge auf dem Default-Branch `master`.
 
 - [Security-/Release-Policy](docs/SECURITY_RELEASE_POLICY.md)
 - [Manuelle GitHub-Einrichtung](docs/MANUAL_GITHUB_SETUP.md)

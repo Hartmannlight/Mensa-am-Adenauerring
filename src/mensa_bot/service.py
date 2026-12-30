@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -102,13 +102,6 @@ class BotService:
         updated = replace(state, render_hash=self.renderer.render_hash(embeds))
         return embeds, updated
 
-    async def save_and_render(
-        self, state: TrackedMessage, *, force: bool = False
-    ) -> tuple[list[discord.Embed], TrackedMessage]:
-        embeds, updated = await self.render(state, force=force)
-        await self.repository.save_message(updated)
-        return embeds, updated
-
     async def update_discord_message(self, state: TrackedMessage, *, force: bool = False) -> None:
         if self.bot is None:
             raise RuntimeError("Service is not bound to a Discord client")
@@ -121,7 +114,7 @@ class BotService:
             ):
                 raise TypeError(f"Channel {state.channel_id} is not messageable")
             message = await channel.fetch_message(state.message_id)
-            embeds, updated = await self.save_and_render(state, force=force)
+            embeds, updated = await self.render(state, force=force)
             view = self.menu_view if state.kind is MessageKind.REQUESTED else None
             await message.edit(embeds=embeds, view=view)
             await self.repository.save_message(updated)
@@ -229,7 +222,7 @@ class BotService:
             except (discord.NotFound, discord.Forbidden, AttributeError):
                 logger.info("Could not remove expired view from message %s", state.message_id)
 
-    async def update_public_post_due(self) -> None:
+    async def update_public_post_due(self) -> bool:
         now = self.now()
         due = False
         if (
@@ -250,20 +243,4 @@ class BotService:
                 "Today's public post is overdue",
                 extra={"event": "public_post.overdue", "service_date": now.date()},
             )
-
-    async def register_requested_message(
-        self, message: discord.Message, user: discord.abc.User
-    ) -> TrackedMessage:
-        state = TrackedMessage(
-            message_id=message.id,
-            channel_id=message.channel.id,
-            guild_id=message.guild.id if message.guild else 0,
-            kind=MessageKind.REQUESTED,
-            service_date=self.now().date(),
-            owner_user_id=user.id,
-            owner_display_name=user.display_name,
-            created_at=datetime.now(UTC),
-            expires_at=datetime.now(UTC) + timedelta(days=self.settings.tracked_message_ttl_days),
-        )
-        await self.repository.save_message(state)
-        return state
+        return due

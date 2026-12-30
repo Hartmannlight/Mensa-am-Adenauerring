@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time as system_time
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .service import BotService
@@ -17,7 +17,7 @@ class Scheduler:
     def __init__(self, service: BotService) -> None:
         self.service = service
         self.zone = ZoneInfo(service.settings.timezone)
-        self.public_enabled = True
+        self.public_enabled = False
         self._tasks: list[asyncio.Task[None]] = []
 
     def start(self) -> None:
@@ -32,19 +32,6 @@ class Scheduler:
         self.service.health.update(scheduler_started=True)
         self.service.metrics.mark_health(self.service.health)
         logger.info("Scheduler started", extra={"event": "scheduler.started"})
-
-    async def reconcile(self) -> None:
-        """Restore time-derived state and a missed post after a restart."""
-        now = self.service.now()
-        if now.timetz().replace(tzinfo=None) >= self.service.settings.close_time:
-            await self.service.refresh_today_status()
-            return
-        if (
-            self.public_enabled
-            and now.weekday() < 5
-            and now.timetz().replace(tzinfo=None) >= self.service.settings.daily_post_time
-        ):
-            await self.service.create_public_post()
 
     async def close(self) -> None:
         for task in self._tasks:
@@ -78,15 +65,21 @@ class Scheduler:
             )
 
     async def _refresh_loop(self) -> None:
+        if self.service.now().time() >= self.service.settings.close_time:
+            await self._run("closing_status", self.service.refresh_today_status)
         while True:
             await self._run("refresh", self.service.refresh_active_dates)
-            await self._run("public_post_watchdog", self.service.update_public_post_due)
+            await self._run("public_post_watchdog", self._watchdog)
             if self.service.bot:
                 self.service.metrics.discord_latency.set(self.service.bot.latency)
             self.service.metrics.scheduler_next_run.labels("refresh").set(
                 system_time.time() + self.service.settings.refresh_interval_seconds
             )
             await asyncio.sleep(self.service.settings.refresh_interval_seconds)
+
+    async def _watchdog(self) -> None:
+        if await self.service.update_public_post_due() and self.public_enabled:
+            await self.service.create_public_post()
 
     async def _daily_post_loop(self) -> None:
         while True:
@@ -124,4 +117,4 @@ def _seconds_until(target: time, zone: ZoneInfo, *, weekdays_only: bool = False)
     if weekdays_only:
         while candidate.weekday() >= 5:
             candidate += timedelta(days=1)
-    return max((candidate - now).total_seconds(), 0.1)
+    return max((candidate.astimezone(UTC) - now.astimezone(UTC)).total_seconds(), 0.1)

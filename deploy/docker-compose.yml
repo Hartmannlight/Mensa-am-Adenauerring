@@ -14,7 +14,7 @@ services:
         export POSTGRES_PASSWORD="$$SECRET__MENSA_ADENAUERRING__POSTGRES_PASSWORD"
         exec docker-entrypoint.sh postgres
     env_file:
-      - path: ../../shared/secrets/mensa-adenauerring.env
+      - path: ../../shared/secrets/mensa-adenauerring-postgres.env
         format: raw
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -44,7 +44,7 @@ services:
         export DATABASE_URL="$$SECRET__MENSA_ADENAUERRING__DATABASE_URL"
         exec alembic upgrade head
     env_file:
-      - path: ../../shared/secrets/mensa-adenauerring.env
+      - path: ../../shared/secrets/mensa-adenauerring-database.env
         format: raw
     depends_on:
       postgres:
@@ -108,6 +108,8 @@ services:
         if [ "$${CONFIG__MENSA_ADENAUERRING__METRICS_PORT+set}" = set ]; then export METRICS_PORT="$$CONFIG__MENSA_ADENAUERRING__METRICS_PORT"; fi
         exec mensa-bot
     env_file:
+      - path: ../../shared/secrets/mensa-adenauerring-database.env
+        format: raw
       - path: ../../shared/secrets/mensa-adenauerring.env
         format: raw
     depends_on:

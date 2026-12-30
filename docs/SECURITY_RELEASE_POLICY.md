@@ -46,7 +46,7 @@ Renovate must never bypass branch protection.
 
 ## Required checks
 
-After the workflows have completed successfully at least once, protect `beta`
+After the workflows have completed successfully at least once, protect `beta` and `master`
 with these exact checks:
 
 - `CI / quality / quality-and-container-gate`
@@ -54,8 +54,8 @@ with these exact checks:
 - `Dependency Review / dependency-review`
 
 CodeQL is initially advisory until it has a reliable run history. It runs on
-relevant pull requests and pushes to `beta`. Its scheduled run becomes active
-when the new application branch is made the repository default branch.
+relevant pull requests and pushes to `beta` and `master`. Its scheduled run becomes active
+after merge into master.
 
 The quality gate validates the lock, formatting, linting, typing, tests,
 coverage, Compose, repository misconfiguration/secrets, a production image
@@ -88,16 +88,15 @@ tmpfs. No OS packages are currently installed.
 
 A weekly clean candidate rebuild is intended for Monday at 03:23 UTC. GitHub
 only schedules workflows from the default branch, so this schedule becomes
-active during the controlled cutover from the legacy `master` branch to
-`beta`. Until then, maintainers run the candidate workflow manually. A rebuild
+active during the controlled cutover when `beta` merges into `master`. Until then, maintainers run the candidate workflow manually. A rebuild
 is not a substitute for Renovate digest updates.
 
 ## Registry and tag semantics
 
-The approved beta registry is
+The approved registry is
 `ghcr.io/hartmannlight/mensa-am-adenauerring`.
 
-- `sha-<40-character-commit>` is immutable and is published first;
+- `sha-<40-character-commit>` is published for both branches. Use the digest for immutable deployments.
 - `beta` moves only after the quality gate, runtime smoke test, and fixable
   High/Critical vulnerability gate pass;
 - `latest`, `stable`, and release compatibility tags are not published by the

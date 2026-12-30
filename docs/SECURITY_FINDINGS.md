@@ -1,4 +1,31 @@
-# Current container scan findings
+# Local scan on 2026-12-30
+
+Trivy 0.77 series, Linux amd64, Python 3.13 slim-bookworm. The rebuilt
+runtime had 19 High and 2 Critical Debian findings without a reported fix.
+No fixable High/Critical findings remained. The Python scan had no High or
+Critical findings. These results are a snapshot. Review the CI report for the
+actual release digest before deployment.
+
+| Severity | Finding | Debian packages |
+|---|---|---|
+| CRITICAL | CVE-2023-45853 | zlib1g |
+| CRITICAL | CVE-2025-7458 | libsqlite3-0 |
+| HIGH | CVE-2025-69720 | libncursesw6, libtinfo6, ncurses-base, ncurses-bin |
+| HIGH | CVE-2026-11822 | libsqlite3-0 |
+| HIGH | CVE-2026-11824 | libsqlite3-0 |
+| HIGH | CVE-2026-119373 | libsqlite3-0 |
+| HIGH | CVE-2026-119379 | libsqlite3-0 |
+| HIGH | CVE-2026-119586 | libsqlite3-0 |
+| HIGH | CVE-2026-146838 | libc-bin, libc6 |
+| HIGH | CVE-2026-154739 | libsqlite3-0 |
+| HIGH | CVE-2026-154740 | libsqlite3-0 |
+| HIGH | CVE-2026-16742 | libsystemd0, libudev1 |
+| HIGH | CVE-2026-41992 | gzip |
+| HIGH | CVE-2026-54369 | libacl1 |
+| HIGH | CVE-2026-91094 | dpkg |
+| HIGH | CVE-2026-9538 | perl-base |
+
+## Historical scan
 
 Scan date: 2026-07-01  
 Scanner: Trivy 0.72.0  

@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 class MensaBot(discord.Client):
     def __init__(self, settings: Settings) -> None:
-        super().__init__(intents=discord.Intents.default())
+        super().__init__(
+            intents=discord.Intents(guilds=True), allowed_mentions=discord.AllowedMentions.none()
+        )
         self.settings = settings
         self.metrics = Metrics()
         self.health = HealthState()
@@ -65,7 +67,6 @@ class MensaBot(discord.Client):
         self.service.bind(self, self.menu_view)
         self.scheduler = Scheduler(self.service)
         self.tree = app_commands.CommandTree(self)
-        self._ready_once = False
 
     async def setup_hook(self) -> None:
         if self.observability_server:
@@ -117,7 +118,6 @@ class MensaBot(discord.Client):
                 embeds=embeds,
                 view=self.menu_view,
                 wait=True,
-                allowed_mentions=discord.AllowedMentions.none(),
             )
             state = replace(
                 state,
@@ -136,7 +136,6 @@ class MensaBot(discord.Client):
                 extra={
                     "event": "interaction.completed",
                     "interaction_id": interaction.id,
-                    "user_id": interaction.user.id,
                     "guild_id": interaction.guild_id,
                     "channel_id": interaction.channel_id,
                     "message_id": message.id,
@@ -148,16 +147,12 @@ class MensaBot(discord.Client):
         await self.tree.sync(guild=guild)
 
     async def on_ready(self) -> None:
-        if self._ready_once:
-            return
-        self._ready_once = True
         await self.repository.ping()
         for kind, count in (await self.repository.count_active_messages()).items():
             self.metrics.tracked_messages.labels(kind.value).set(count)
         self.health.update(discord_connected=True)
         self.scheduler.public_enabled = await self._validate_public_channel()
         self.health.update(permissions_valid=self.scheduler.public_enabled)
-        await self.scheduler.reconcile()
         self.scheduler.start()
         self.metrics.mark_health(self.health)
         logger.info(
@@ -183,6 +178,9 @@ class MensaBot(discord.Client):
         channel = self.get_channel(self.settings.public_channel_id)
         if not isinstance(channel, discord.TextChannel):
             logger.error("PUBLIC_CHANNEL_ID is not a guild text/announcement channel")
+            return False
+        if channel.guild.id != self.settings.discord_guild_id:
+            logger.error("PUBLIC_CHANNEL_ID belongs to another guild")
             return False
         if not channel.is_news():
             logger.error("Configured public channel is not an announcement channel")

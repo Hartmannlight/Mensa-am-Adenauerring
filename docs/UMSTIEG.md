@@ -1,0 +1,19 @@
+# Umstieg von master auf den neuen Mensa-Bot
+
+## Discord-Administration
+
+1. Eine getrennte Test-App per Serverinstallation mit `bot` und `applications.commands` einladen. Alle privilegierten Gateway-Intents können aus bleiben. Für Gateway-Interaktionen die Interactions Endpoint URL leer lassen.
+2. In einem Community-Server einen Ankündigungskanal einrichten. Für @everyone „Nachrichten senden“ verweigern. Dem Bot „Kanal ansehen“, „Nachrichten senden“, „Links einbetten“ und „Nachrichtenverlauf anzeigen“ erlauben. Die Standard-Emojis brauchen keine Zusatzrechte. Weder Administrator noch Nachrichten verwalten oder Dateien anhängen sind nötig.
+3. In einem separaten Textkanal den Nutzern „Anwendungsbefehle verwenden“ erlauben. Dem Bot dort dieselben vier Rechte geben, damit auch spätere Aktualisierungen funktionieren. Unter Integrationen den Befehl auf die vorgesehenen Kanäle beschränken.
+4. Der Start synchronisiert alle Serverbefehle dieser App auf genau `/mensa`. Die alten Unterbefehle und `/advanced` entfallen. Kein Parallelbetrieb mit der alten Instanz. Nachrichten der Altversion haben keinen Datenbankeintrag und werden nicht übernommen.
+5. Die Hauptansicht mit Anzeigename und gewählten Filtern ist öffentlich. Bilder und Nährwerte sind nur für den Aufrufenden sichtbar. Vor dem Betrieb Datenschutzhinweise mit Betreiberkontakt und Löschweg im Developer Portal und im Server verlinken. Nutzer-ID, Anzeigename, Filter und Nachrichtenbezug liegen standardmäßig 30 Tage in PostgreSQL, danach entfernt sie der stündliche Aufräumjob. Er entfernt die Buttons, nicht die Discord-Nachricht. Bei Löschanfragen auch Nachrichten, Logs und Backups berücksichtigen. Zugriffe und Aufbewahrung begrenzen, Daten und Backups verschlüsseln.
+
+## Betrieb und Abnahme
+
+- Aus `BOT_TOKEN`, `GUILD`, `CHANNEL_ID` und `UPDATE_INTERVAL` werden die Einstellungen für `DISCORD_TOKEN`, `DISCORD_GUILD_ID`, `PUBLIC_CHANNEL_ID` und `REFRESH_INTERVAL_SECONDS`. Die vollständigen Namen mit Präfix stehen in den drei Vorlagen unter `docs/`. Standardintervall jetzt 900 Sekunden.
+- Alle drei Dateien ohne Endung `.example` in `/opt/docker/shared/secrets/` ablegen, Modus 0600. Bei einer bestehenden Installation die bisherigen DB-Werte aus der Bot-Datei entfernen. PostgreSQL erhält nur die Datei mit Suffix `-postgres`, Alembic nur `-database`, der Bot seine eigene Datei und `-database`. Docker-Administratoren können Umgebungsvariablen lesen. Keine vollständige Compose-Ausgabe in Tickets kopieren.
+- PostgreSQL 17 mit persistentem Volume sichern. Das externe Netz `monitoring` braucht ausgehenden HTTPS-Zugriff. Keine Veröffentlichung der Metriken ins Internet. Für Test und Produktion getrennte Datenbanken und App-Tokens verwenden.
+- Im Test ohne Follower den Tagespost prüfen. Werktags zwischen 09:30 und 15:00 Uhr Berliner Zeit kann bereits der Start einen Post auslösen. Mit zwei Konten Navigation, Filterrechte und Bilder prüfen. Nach Neustart alte Buttons testen und sicherstellen, dass nur ein Tagespost existiert. Auch den Statuswechsel um 15 Uhr prüfen.
+- Vor Merge beide Branches schützen und die Checks aus MANUAL_GITHUB_SETUP.md verlangen. Der Build braucht nur das automatische GITHUB_TOKEN mit Schreibrecht für das GHCR-Paket. Nach Merge den geprüften master-Digest für Bot und Migration eintragen. Das Compose-Beispiel zeigt auf beta. Alte Instanz stoppen, dann nach OPERATIONS.md starten. Bei Rückkehr zur Altversion die neue Instanz stoppen und die alte mit bisheriger Konfiguration neu starten, damit sie ihre Befehle wieder registriert.
+
+[Discord-Komponenten](https://docs.discord.com/developers/components/reference) · [Crossposting](https://docs.discord.com/developers/resources/message#crosspost-message) · [Datenschutzanforderungen](https://support-dev.discord.com/hc/en-us/articles/8562894815383-Discord-Developer-Terms-of-Service)

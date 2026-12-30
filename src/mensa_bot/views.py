@@ -84,9 +84,10 @@ class MenuView(discord.ui.View):
         force: bool = False,
     ) -> None:
         await interaction.response.defer()
-        embeds, state = await self.service.save_and_render(state, force=force)
+        embeds, state = await self.service.render(state, force=force)
         assert interaction.message is not None
         await interaction.message.edit(embeds=embeds, view=self)
+        await self.service.repository.save_message(state)
 
     @discord.ui.button(
         label="Zurück", style=discord.ButtonStyle.secondary, custom_id="mensa:previous"
@@ -151,14 +152,15 @@ class MenuView(discord.ui.View):
     ) -> None:
         if not (state := await self._state(interaction)):
             return
+        await interaction.response.defer(ephemeral=True, thinking=True)
         snapshot = await self.service.snapshot(state.service_date)
         canteen = snapshot.find_canteen(self.service.settings.mensa_canteen_id)
         if canteen is None:
-            await interaction.response.send_message("Keine Daten verfügbar.", ephemeral=True)
+            await interaction.followup.send("Keine Daten verfügbar.", ephemeral=True)
             return
         canteen = filtered_canteen(canteen, state.filters)
         view = NutritionView(self.service, canteen, state.service_date, interaction.user.id)
-        await interaction.response.send_message(
+        await interaction.followup.send(
             embed=self.service.renderer.nutrition_overview(canteen, state.service_date),
             view=view,
             ephemeral=True,
@@ -175,6 +177,7 @@ class MenuView(discord.ui.View):
     ) -> None:
         if not (state := await self._state(interaction)):
             return
+        await interaction.response.defer(ephemeral=True, thinking=True)
         snapshot = await self.service.snapshot(state.service_date)
         canteen = snapshot.find_canteen(self.service.settings.mensa_canteen_id)
         meals = (
@@ -188,14 +191,12 @@ class MenuView(discord.ui.View):
             else []
         )
         if not meals:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Für diese Ansicht sind keine Bilder vorhanden.", ephemeral=True
             )
             return
         view = ImageGalleryView(self.service, tuple(meals[:25]), interaction.user.id)
-        await interaction.response.send_message(
-            embed=view.current_embed(), view=view, ephemeral=True
-        )
+        await interaction.followup.send(embed=view.current_embed(), view=view, ephemeral=True)
 
 
 class FilterSelect(discord.ui.Select["FilterView"]):
@@ -293,18 +294,26 @@ class FilterView(discord.ui.View):
             filters = filters[: slot + 1]
         else:
             filters.append(value)
-        self.state = replace(self.state, filters=tuple(filters))
-        embeds, self.state = await self.service.save_and_render(self.state)
-        await self.source_message.edit(embeds=embeds, view=self.service.menu_view)
-        self._build()
-        await interaction.response.edit_message(embed=self.embed(), view=self)
+        await self._set_filters(interaction, tuple(filters))
 
     async def clear_filters(self, interaction: discord.Interaction) -> None:
-        self.state = replace(self.state, filters=())
-        embeds, self.state = await self.service.save_and_render(self.state)
+        await self._set_filters(interaction, ())
+
+    async def _set_filters(
+        self, interaction: discord.Interaction, filters: tuple[FilterKind, ...]
+    ) -> None:
+        await interaction.response.defer()
+        current = await self.service.repository.get_message(self.state.message_id)
+        if not current or not current.active or current.owner_user_id != interaction.user.id:
+            await interaction.edit_original_response(
+                content="Ansicht abgelaufen.", embed=None, view=None
+            )
+            return
+        embeds, self.state = await self.service.render(replace(current, filters=filters))
         await self.source_message.edit(embeds=embeds, view=self.service.menu_view)
+        await self.service.repository.save_message(self.state)
         self._build()
-        await interaction.response.edit_message(embed=self.embed(), view=self)
+        await interaction.edit_original_response(embed=self.embed(), view=self)
 
 
 class LineSelect(discord.ui.Select["NutritionView"]):
