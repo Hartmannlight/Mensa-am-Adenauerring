@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import date
+from typing import cast
 
 import discord
 
@@ -14,6 +15,40 @@ from .domain import FilterKind, TrackedMessage, filtered_canteen, shift_weekday
 from .service import BotService, can_update
 
 logger = logging.getLogger(__name__)
+
+
+def panel(data: discord.Embed, controls: discord.ui.View) -> discord.ui.LayoutView:
+    """Render a private detail panel with its own interaction scope."""
+    layout = discord.ui.LayoutView(timeout=900)
+    layout.interaction_check = controls.interaction_check
+    box = discord.ui.Container(accent_color=data.color)
+    layout.add_item(box)
+    box.add_item(discord.ui.TextDisplay(f"### {data.title}\n{data.description}"))
+    for field in data.fields:
+        text = f"**{field.name}**\n{field.value}"
+        if layout.content_length() + len(text) > 3700:
+            box.add_item(discord.ui.TextDisplay("-# Weitere Angaben über die Linienauswahl."))
+            break
+        box.add_item(discord.ui.TextDisplay(text))
+    if data.image.url:
+        box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem(data.image.url)))
+    buttons = discord.ui.ActionRow()
+    for item in controls.children:
+        if isinstance(item, discord.ui.Select):
+            layout.add_item(
+                discord.ui.ActionRow(cast(discord.ui.Item[discord.ui.LayoutView], item))
+            )
+        elif isinstance(item, discord.ui.Button):
+            buttons.add_item(item)
+    if buttons.children:
+        layout.add_item(buttons)
+    return layout
+
+
+def notice(text: str) -> discord.ui.LayoutView:
+    layout = discord.ui.LayoutView()
+    layout.add_item(discord.ui.TextDisplay(text))
+    return layout
 
 
 class MenuView(discord.ui.View):
@@ -34,6 +69,26 @@ class MenuView(discord.ui.View):
         for child in self.children:
             if isinstance(child, discord.ui.Button) and child.custom_id in emojis:
                 child.emoji = emojis[child.custom_id]
+
+    def add_controls(self, layout: discord.ui.LayoutView, state: TrackedMessage) -> None:
+        rows = [discord.ui.ActionRow() for _ in range(2)]
+        for item in self.children:
+            if not isinstance(item, discord.ui.Button):
+                continue
+            label = item.label
+            if item.custom_id == "mensa:more":
+                label = "Weniger" if state.show_extra else "Alle"
+            if item.custom_id == "mensa:nutrition":
+                label = "Werte"
+            button = discord.ui.Button(
+                label=label, emoji=item.emoji, style=item.style, custom_id=item.custom_id
+            )
+            button.callback = item.callback
+            rows[item.row or 0].add_item(button)
+        for row in rows:
+            layout.add_item(row)
+        layout.interaction_check = self.interaction_check
+        layout.on_error = self.on_error
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not can_update(interaction.channel, self.service.settings.discord_guild_id):
@@ -110,9 +165,11 @@ class MenuView(discord.ui.View):
         force: bool = False,
     ) -> None:
         await interaction.response.defer()
-        embeds, state = await self.service.render(state, force=force)
+        layout, state = await self.service.render(state, force=force)
         assert interaction.message is not None
-        await interaction.message.edit(embeds=embeds, view=self)
+        await interaction.message.edit(
+            content=None, embeds=[], view=layout, allowed_mentions=discord.AllowedMentions.none()
+        )
         await self.service.repository.save_message(state)
 
     @discord.ui.button(
@@ -165,7 +222,7 @@ class MenuView(discord.ui.View):
             return
         assert interaction.message is not None
         view = FilterView(self.service, state, interaction.message, interaction.user.id)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await interaction.response.send_message(view=panel(view.embed(), view), ephemeral=True)
 
     @discord.ui.button(
         label="Nährwerte & Umwelt",
@@ -186,10 +243,8 @@ class MenuView(discord.ui.View):
             return
         canteen = filtered_canteen(canteen, state.filters)
         view = NutritionView(self.service, canteen, state.service_date, interaction.user.id)
-        await interaction.followup.send(
-            embed=self.service.renderer.nutrition_overview(canteen, state.service_date),
-            view=view,
-            ephemeral=True,
+        await interaction.edit_original_response(
+            view=panel(self.service.renderer.nutrition_overview(canteen, state.service_date), view)
         )
 
     @discord.ui.button(
@@ -222,7 +277,7 @@ class MenuView(discord.ui.View):
             )
             return
         view = ImageGalleryView(self.service, tuple(meals[:25]), interaction.user.id)
-        await interaction.followup.send(embed=view.current_embed(), view=view, ephemeral=True)
+        await interaction.edit_original_response(view=panel(view.current_embed(), view))
 
 
 class FilterSelect(discord.ui.Select["FilterView"]):
@@ -330,21 +385,19 @@ class FilterView(discord.ui.View):
     ) -> None:
         await interaction.response.defer()
         if not can_update(interaction.channel, self.service.settings.discord_guild_id):
-            await interaction.edit_original_response(
-                content="Kanalrechte fehlen.", embed=None, view=None
-            )
+            await interaction.edit_original_response(view=notice("Kanalrechte fehlen."))
             return
         current = await self.service.repository.get_message(self.state.message_id)
         if not current or not current.active or current.owner_user_id != interaction.user.id:
-            await interaction.edit_original_response(
-                content="Ansicht abgelaufen.", embed=None, view=None
-            )
+            await interaction.edit_original_response(view=notice("Ansicht abgelaufen."))
             return
-        embeds, self.state = await self.service.render(replace(current, filters=filters))
-        await self.source_message.edit(embeds=embeds, view=self.service.menu_view)
+        layout, self.state = await self.service.render(replace(current, filters=filters))
+        await self.source_message.edit(
+            content=None, embeds=[], view=layout, allowed_mentions=discord.AllowedMentions.none()
+        )
         await self.service.repository.save_message(self.state)
         self._build()
-        await interaction.edit_original_response(embed=self.embed(), view=self)
+        await interaction.edit_original_response(view=panel(self.embed(), self))
 
 
 class LineSelect(discord.ui.Select["NutritionView"]):
@@ -369,10 +422,12 @@ class LineSelect(discord.ui.Select["NutritionView"]):
         self.parent_view.detail = True
         self.parent_view._build()
         await interaction.response.edit_message(
-            embed=self.parent_view.service.renderer.nutrition_detail(
-                line, self.parent_view.service_date
+            view=panel(
+                self.parent_view.service.renderer.nutrition_detail(
+                    line, self.parent_view.service_date
+                ),
+                self.parent_view,
             ),
-            view=self.parent_view,
         )
 
 
@@ -409,8 +464,9 @@ class NutritionView(discord.ui.View):
         self.detail = False
         self._build()
         await interaction.response.edit_message(
-            embed=self.service.renderer.nutrition_overview(self.canteen, self.service_date),
-            view=self,
+            view=panel(
+                self.service.renderer.nutrition_overview(self.canteen, self.service_date), self
+            ),
         )
 
 
@@ -435,7 +491,7 @@ class MealSelect(discord.ui.Select["ImageGalleryView"]):
         self.parent_view.image_index = 0
         self.parent_view._build()
         await interaction.response.edit_message(
-            embed=self.parent_view.current_embed(), view=self.parent_view
+            view=panel(self.parent_view.current_embed(), self.parent_view)
         )
 
 
@@ -473,8 +529,8 @@ class ImageGalleryView(discord.ui.View):
 
     async def previous(self, interaction: discord.Interaction) -> None:
         self.image_index = (self.image_index - 1) % len(self.meal.images)
-        await interaction.response.edit_message(embed=self.current_embed(), view=self)
+        await interaction.response.edit_message(view=panel(self.current_embed(), self))
 
     async def next_image(self, interaction: discord.Interaction) -> None:
         self.image_index = (self.image_index + 1) % len(self.meal.images)
-        await interaction.response.edit_message(embed=self.current_embed(), view=self)
+        await interaction.response.edit_message(view=panel(self.current_embed(), self))

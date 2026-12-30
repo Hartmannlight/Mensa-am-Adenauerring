@@ -90,10 +90,12 @@ async def test_slash_response_links_requester_without_notification(monkeypatch, 
         interaction = Mock(channel=channel(), guild_id=1, channel_id=2, id=3)
         interaction.user.id = 42
         interaction.response.defer = AsyncMock()
-        interaction.followup.send = AsyncMock(return_value=Mock(id=4, channel=interaction.channel))
+        interaction.edit_original_response = AsyncMock(
+            return_value=Mock(id=4, channel=interaction.channel)
+        )
         await command.callback(interaction)
-        payload = interaction.followup.send.call_args.kwargs
-        assert "<@42>" in payload["content"]
+        payload = interaction.edit_original_response.call_args.kwargs
+        assert "<@42>" in str(payload["view"].to_components())
         assert payload["allowed_mentions"].to_dict()["parse"] == []
-        assert payload["silent"]
+        assert isinstance(payload["view"], discord.ui.LayoutView)
         assert bot.repository.save_message.call_args.args[0].owner_user_id == 42

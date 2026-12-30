@@ -10,14 +10,14 @@ benötigt.
 ## Funktionen
 
 - genau ein Slash Command: `/mensa`
-- mobile und Desktop-taugliche Embeds
+- Discord Components V2 für Speisepläne und private Detailansichten
 - Navigation über Werktage und klarer Heute-/Vergangen-/Geschlossen-Status
-- Standardansicht für Linie 1–6 sowie alle Pizza-, Pasta- und Salat-Ausgaben
-- zweites Embed für weitere Linien
+- Kompakte Übersicht der Hauptlinien mit Studierendenpreisen
+- Details, Pizza und weitere Ausgaben per Button mit privater Linienauswahl
 - bis zu drei kombinierbare Ernährungs- und Allergenfilter
 - ephemere Nährwert-, Umwelt- und Bilderansichten
 - PostgreSQL-persistente Buttons, die Neustarts überleben
-- automatische, veröffentlichte Tagesposts ohne Buttons
+- automatische Tagesposts mit optionaler Veröffentlichung im Ankündigungskanal
 - datenabhängige Updates und separater Statuswechsel um 15:00 Uhr
 - Sync- und Async-Python-Wrapper für die vollständige API
 
@@ -122,7 +122,7 @@ docker compose logs --no-log-prefix --since 24h bot | python3 export_logs.py > b
 
 ### Moderation
 
-Bei `/mensa` steht ein klickbarer Nutzerverweis über dem Embed. Erwähnungen
+Bei `/mensa` steht ein klickbarer Nutzerverweis über dem Speiseplan. Erwähnungen
 und Benachrichtigungen sind unterdrückt. Es gibt keine eigene Aufrufsperre.
 Optional im Bot-Secret `SECRET__MENSA_ADENAUERRING__MODERATION_WEBHOOK_URL`
 setzen (direkt im Image `MODERATION_WEBHOOK_URL`). Nur einen Webhook eines

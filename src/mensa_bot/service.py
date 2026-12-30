@@ -101,21 +101,14 @@ class BotService:
 
     async def render(
         self, state: TrackedMessage, *, force: bool = False
-    ) -> tuple[list[discord.Embed], TrackedMessage]:
+    ) -> tuple[discord.ui.LayoutView, TrackedMessage]:
         snapshot = await self.snapshot(state.service_date, force=force)
-        embeds = self.renderer.render(snapshot, state, self.now())
-        for embed in embeds:
-            payload = embed.to_dict()
-            characters = sum(
-                len(str(value)) for value in payload.values() if isinstance(value, str)
-            ) + sum(
-                len(field.get("name", "")) + len(field.get("value", ""))
-                for field in payload.get("fields", [])
-            )
-            self.metrics.embed_size.observe(characters)
-            self.metrics.embed_fields.observe(len(payload.get("fields", [])))
-        updated = replace(state, render_hash=self.renderer.render_hash(embeds))
-        return embeds, updated
+        layout = self.renderer.render(snapshot, state, self.now())
+        if state.kind is MessageKind.REQUESTED and self.menu_view:
+            self.menu_view.add_controls(layout, state)
+        self.metrics.embed_size.observe(layout.content_length())
+        self.metrics.embed_fields.observe(layout.total_children_count)
+        return layout, replace(state, render_hash=self.renderer.render_hash(layout))
 
     async def update_discord_message(self, state: TrackedMessage, *, force: bool = False) -> None:
         if self.bot is None:
@@ -136,9 +129,13 @@ class BotService:
                 self.metrics.message_updates.labels(state.kind.value, "inaccessible").inc()
                 return
             message = channel.get_partial_message(state.message_id)
-            embeds, updated = await self.render(state, force=force)
-            view = self.menu_view if state.kind is MessageKind.REQUESTED else None
-            await message.edit(embeds=embeds, view=view)
+            layout, updated = await self.render(state, force=force)
+            await message.edit(
+                content=None,
+                embeds=[],
+                view=layout,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
             await self.repository.save_message(updated)
             self.metrics.message_updates.labels(state.kind.value, "success").inc()
         except discord.NotFound:
@@ -228,11 +225,13 @@ class BotService:
                 service_date=today,
                 created_at=datetime.now(UTC),
             )
-            embeds, provisional = await self.render(provisional)
+            layout, provisional = await self.render(provisional)
             if not self.bot.check_public_channel():
                 return
             try:
-                message = await channel.send(embeds=embeds)
+                message = await channel.send(
+                    view=layout, allowed_mentions=discord.AllowedMentions.none()
+                )
             except discord.Forbidden:
                 self.bot.public_forbidden = True
                 self.bot.check_public_channel()
@@ -296,8 +295,18 @@ class BotService:
                     channel, self.settings.discord_guild_id
                 ):
                     continue
-                message = channel.get_partial_message(state.message_id)
-                await message.edit(view=None)
+                message = await channel.fetch_message(state.message_id)
+                if message.flags.components_v2:
+                    layout = discord.ui.LayoutView.from_message(message)
+                    for item in list(layout.walk_children()):
+                        if isinstance(item, discord.ui.ActionRow):
+                            if isinstance(item.parent, discord.ui.Container):
+                                item.parent.remove_item(item)
+                            else:
+                                layout.remove_item(item)
+                    await message.edit(view=layout, allowed_mentions=discord.AllowedMentions.none())
+                else:
+                    await message.edit(view=None)
             except (discord.NotFound, discord.Forbidden):
                 logger.info("Could not remove expired view from message %s", state.message_id)
 

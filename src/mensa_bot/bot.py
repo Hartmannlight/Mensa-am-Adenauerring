@@ -16,6 +16,7 @@ from mensa_ka import AsyncMensaApiClient
 
 from .config import Settings
 from .domain import MessageKind, TrackedMessage
+from .layout import Explore
 from .moderation import ModerationAlerts
 from .observability import HealthState, Metrics, ObservabilityServer
 from .persistence import Repository
@@ -83,6 +84,7 @@ class MensaBot(discord.Client):
                 },
             )
         self.add_view(self.menu_view)
+        self.add_dynamic_items(Explore)
 
         guild = discord.Object(id=self.settings.discord_guild_id)
 
@@ -173,7 +175,7 @@ class MensaBot(discord.Client):
             expires_at=datetime.now(UTC) + timedelta(days=self.settings.tracked_message_ttl_days),
         )
         try:
-            embeds, state = await self.service.render(state, force=True)
+            layout, state = await self.service.render(state, force=True)
         except Exception as error:
             self.metrics.interactions.labels("slash_mensa", "error").inc()
             self.metrics.exceptions.labels("discord_interaction", type(error).__name__).inc()
@@ -186,13 +188,8 @@ class MensaBot(discord.Client):
                 ephemeral=True,
             )
             return
-        message = await interaction.followup.send(
-            content=f"Angefragt von <@{interaction.user.id}>",
-            allowed_mentions=discord.AllowedMentions.none(),
-            silent=True,
-            embeds=embeds,
-            view=self.menu_view,
-            wait=True,
+        message = await interaction.edit_original_response(
+            view=layout, allowed_mentions=discord.AllowedMentions.none()
         )
         state = replace(
             state,
