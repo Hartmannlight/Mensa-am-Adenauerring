@@ -5,7 +5,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from mensa_bot.config import Settings
-from mensa_bot.domain import FilterKind, MessageKind, TrackedMessage
+from mensa_bot.domain import MessageKind, TrackedMessage
 from mensa_bot.rendering import MenuRenderer
 from tests.test_models import make_snapshot
 
@@ -41,26 +41,6 @@ def test_rendering_marks_closed_today_and_stays_within_limits() -> None:
     assert layout.total_children_count <= 40
 
 
-def test_filter_state_is_visible_and_extra_embed_is_optional() -> None:
-    renderer = MenuRenderer(settings())
-    state = TrackedMessage(
-        message_id=1,
-        channel_id=2,
-        guild_id=1,
-        kind=MessageKind.REQUESTED,
-        service_date=date(2026, 6, 30),
-        filters=(FilterKind.VEGAN,),
-        show_extra=True,
-    )
-    layout = renderer.render(
-        make_snapshot(),
-        state,
-        datetime(2026, 6, 30, 10, 0, tzinfo=ZoneInfo("Europe/Berlin")),
-    )
-    assert "Nur vegan" in json.dumps(layout.to_components(), ensure_ascii=False)
-    assert layout.total_children_count <= 40
-
-
 def test_closed_day_is_not_an_offer_with_price_and_rating():
     from dataclasses import replace
 
@@ -83,3 +63,26 @@ def test_closed_day_is_not_an_offer_with_price_and_rating():
     payload = json.dumps(embed.to_components(), ensure_ascii=False)
     assert "geschlossen" in payload
     assert "€" not in payload and "⭐" not in payload
+
+
+def test_only_visible_changes_trigger_a_refresh():
+    from dataclasses import replace
+    from datetime import timedelta
+
+    renderer = MenuRenderer(settings())
+    snapshot = make_snapshot()
+    state = TrackedMessage(
+        message_id=1,
+        channel_id=2,
+        guild_id=1,
+        kind=MessageKind.PUBLIC,
+        service_date=snapshot.service_date,
+    )
+    now = datetime(2026, 6, 30, 10, tzinfo=ZoneInfo("Europe/Berlin"))
+    first = renderer.render(snapshot, state, now)
+    later = replace(snapshot, fetched_at=snapshot.fetched_at + timedelta(minutes=15))
+    refreshed = renderer.render(later, state, now)
+    assert first.to_components() != refreshed.to_components()
+    assert renderer.render_hash(first) == renderer.render_hash(refreshed)
+    closed = renderer.render(later, state, now + timedelta(hours=6))
+    assert renderer.render_hash(closed) != renderer.render_hash(first)

@@ -5,9 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
-from uuid import UUID
 
-from mensa_ka.models import Allergen, Canteen, FoodType, Line, Meal
+from mensa_ka.models import Allergen, Canteen, FoodType, Meal
 
 
 class MessageKind(StrEnum):
@@ -38,19 +37,6 @@ class FilterKind(StrEnum):
             self.NO_GLUTEN: "Ohne Glutenkennzeichnung",
         }[self]
 
-    @property
-    def description(self) -> str:
-        return {
-            self.VEGAN: "Nur als vegan markierte Gerichte",
-            self.VEGETARIAN: "Vegetarisch oder vegan",
-            self.NO_MILK: "Kein ML in Gericht oder Beilage",
-            self.NO_PORK: "Kein PORK/PORK_AW",
-            self.NO_BEEF: "Kein BEEF/BEEF_AW",
-            self.NO_FISH: "Kein FISH/FI",
-            self.NO_EGG: "Kein EI",
-            self.NO_GLUTEN: "Kein DI/GE/HF/KA/RO/WE",
-        }[self]
-
 
 @dataclass(frozen=True, slots=True)
 class TrackedMessage:
@@ -61,15 +47,13 @@ class TrackedMessage:
     service_date: date
     owner_user_id: int | None = None
     owner_display_name: str | None = None
-    filters: tuple[FilterKind, ...] = ()
-    show_extra: bool = False
     render_hash: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     expires_at: datetime | None = None
     active: bool = True
 
     def with_date(self, value: date) -> TrackedMessage:
-        return replace(self, service_date=value, show_extra=False)
+        return replace(self, service_date=value)
 
 
 def shift_weekday(value: date, offset: int) -> date:
@@ -125,30 +109,3 @@ def meal_matches(meal: Meal, filters: tuple[FilterKind, ...]) -> bool:
         ):
             return False
     return True
-
-
-def filtered_canteen(canteen: Canteen, filters: tuple[FilterKind, ...]) -> Canteen:
-    return Canteen(
-        id=canteen.id,
-        name=canteen.name,
-        lines=tuple(
-            Line(
-                id=line.id,
-                name=line.name,
-                meals=tuple(meal for meal in line.meals if meal_matches(meal, filters)),
-            )
-            for line in canteen.lines
-        ),
-    )
-
-
-def split_lines(
-    canteen: Canteen, standard_line_ids: frozenset[UUID]
-) -> tuple[tuple[Line, ...], tuple[Line, ...]]:
-    standard: list[Line] = []
-    extra: list[Line] = []
-    for line in canteen.lines:
-        name = line.name.casefold()
-        is_standard_name = name.startswith("linie ") or "[pizza]werk" in name
-        (standard if line.id in standard_line_ids or is_standard_name else extra).append(line)
-    return tuple(standard), tuple(extra)

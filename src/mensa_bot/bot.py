@@ -293,10 +293,6 @@ class MensaBot(discord.Client):
             self.settings.emoji_previous,
             self.settings.emoji_next,
             self.settings.emoji_today,
-            self.settings.emoji_more,
-            self.settings.emoji_filter,
-            self.settings.emoji_nutrition,
-            self.settings.emoji_images,
         )
         uses_external_emojis = any(value.startswith("<") for value in configured_emojis)
         if uses_external_emojis and not permissions.external_emojis:

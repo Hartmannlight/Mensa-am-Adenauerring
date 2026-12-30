@@ -13,13 +13,28 @@ benötigt.
 - Discord Components V2 für Speisepläne und private Detailansichten
 - Navigation über Werktage und klarer Heute-/Vergangen-/Geschlossen-Status
 - Kompakte Übersicht der Hauptlinien mit Studierendenpreisen
-- Details, Pizza und weitere Ausgaben per Button mit privater Linienauswahl
-- bis zu drei kombinierbare Ernährungs- und Allergenfilter
-- ephemere Nährwert-, Umwelt- und Bilderansichten
-- PostgreSQL-persistente Buttons, die Neustarts überleben
+- Details, [pizza]werk, Mehr und Vegan öffnen private Ansichten
+- Ernährungsauswahl über das private Dropdown unter Vegan
+- nur bei `/mensa` zusätzlich Zurück, Heute und Weiter für den Ersteller
 - automatische Tagesposts mit optionaler Veröffentlichung im Ankündigungskanal
 - datenabhängige Updates und separater Statuswechsel um 15:00 Uhr
 - Sync- und Async-Python-Wrapper für die vollständige API
+
+## Aktualisierung und Lebensdauer
+
+Alle 15 Minuten prüft der Bot heute und die nächsten fünf Werktage (Mo–Fr).
+Nur sichtbare Änderungen lösen eine Bearbeitung aus. „Stand“ zeigt den
+Abrufzeitpunkt der zuletzt angezeigten Daten in der konfigurierten Zeitzone.
+Um 15 Uhr prüft der Bot zusätzlich den Ausgabestatus. Manuell gesendete
+Archivvorschauen werden nicht automatisch bearbeitet.
+
+Die vier Aktionen des Tagesposts funktionieren über ihre datierten IDs auch
+nach einem Neustart, sofern der Bot läuft und Daten verfügbar sind. Die
+Dropdowns privater Antworten verfallen nach zehn Minuten Inaktivität oder
+einem Neustart. Über den ursprünglichen Button lässt sich die Ansicht neu öffnen.
+Für persönliche Nachrichten entfernt der stündliche Aufräumjob nach
+`TRACKED_MESSAGE_TTL_DAYS` (Standard 30 Tage) die gespeicherten Zustände
+und versucht, die Bedienelemente zu entfernen. Die Nachricht bleibt erhalten.
 
 ## Discord-Rechte
 
@@ -90,7 +105,6 @@ Produktions-Compose werden sie aus den gleichnamigen
 | `PRICE_GROUP` | `student` |
 | `MENSA_API_URL` | `https://api.mensa-ka.de/` |
 | `MENSA_CANTEEN_ID` | Mensa am Adenauerring |
-| `STANDARD_LINE_IDS` | bekannte Linie-1–6- und Pizza-UUIDs |
 | `EMBED_COLOR_*` | statusabhängige Hex-Farben |
 | `EMOJI_*` | Buttons und Bewertungsstern |
 | `LOG_FORMAT` | `json` (alternativ `text`) |

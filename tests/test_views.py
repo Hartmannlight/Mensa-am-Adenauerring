@@ -23,10 +23,6 @@ async def test_main_view_is_persistent_and_has_stable_actions() -> None:
             "mensa:previous",
             "mensa:today",
             "mensa:next",
-            "mensa:more",
-            "mensa:filter",
-            "mensa:nutrition",
-            "mensa:images",
         }
     finally:
         await api.close()
@@ -87,3 +83,46 @@ async def test_combined_pizza_and_salad_and_private_diet():
     assert "Pizza Schinken" not in str(diet.to_components())
     assert "Ohne Schwein" in str(diet.to_components())
     assert "Eiweiß" in str(LineDetails(lines, settings()).to_components())
+
+
+async def test_shared_card_groups_prices_and_only_adds_navigation_for_requests():
+    from dataclasses import replace
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    import discord
+
+    from mensa_bot.domain import MessageKind, TrackedMessage
+    from mensa_bot.layout import menu_layout
+    from tests.test_models import make_snapshot
+
+    snapshot = make_snapshot()
+    canteen = snapshot.canteens[0]
+    line = canteen.lines[0]
+    line = replace(line, name="Linie 1 Gut & Günstig", meals=line.meals * 2)
+    pizza = replace(line, name="[pizza]werk Pizza")
+    extra = replace(line, name="Schnitzelbar")
+    snapshot = replace(snapshot, canteens=(replace(canteen, lines=(line, pizza, extra)),))
+    config = settings()
+    state = TrackedMessage(
+        message_id=1,
+        guild_id=1,
+        channel_id=2,
+        kind=MessageKind.PUBLIC,
+        service_date=snapshot.service_date,
+    )
+    view = menu_layout(config, snapshot, state, datetime.now(UTC))
+    text = "\n".join(
+        i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay)
+    )
+    assert text.count(line.name) == 1
+    assert text.count("**3,00 €** · Testgericht") == 2
+    buttons = view.to_components()[0]["components"][-1]["components"]
+    assert [b["label"] for b in buttons] == ["Details", "[pizza]werk", "Mehr", "Vegan"]
+    assert all(b["style"] == 2 for b in buttons)
+    MenuView(Mock(settings=config)).add_controls(view)
+    assert [b["label"] for b in view.to_components()[-1]["components"]] == [
+        "Zurück",
+        "Heute",
+        "Weiter",
+    ]

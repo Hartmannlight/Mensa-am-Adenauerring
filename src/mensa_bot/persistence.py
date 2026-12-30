@@ -44,7 +44,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from mensa_ka.models import DailySnapshot
 
-from .domain import FilterKind, MessageKind, TrackedMessage
+from .domain import MessageKind, TrackedMessage
 
 
 def observed_db(operation: str):
@@ -573,8 +573,8 @@ def _state_values(state: TrackedMessage) -> dict[str, Any]:
         "service_date": state.service_date,
         "owner_user_id": state.owner_user_id,
         "owner_display_name": state.owner_display_name,
-        "filters": [value.value for value in state.filters],
-        "show_extra": state.show_extra,
+        "filters": [],
+        "show_extra": False,
         "render_hash": state.render_hash,
         "created_at": state.created_at,
         "expires_at": state.expires_at,
@@ -591,8 +591,6 @@ def _to_state(row: TrackedMessageRow) -> TrackedMessage:
         service_date=row.service_date,
         owner_user_id=row.owner_user_id,
         owner_display_name=row.owner_display_name,
-        filters=tuple(FilterKind(value) for value in row.filters),
-        show_extra=row.show_extra,
         render_hash=row.render_hash,
         created_at=row.created_at,
         expires_at=row.expires_at,

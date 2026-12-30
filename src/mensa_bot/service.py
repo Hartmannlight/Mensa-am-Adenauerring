@@ -105,7 +105,7 @@ class BotService:
         snapshot = await self.snapshot(state.service_date, force=force)
         layout = self.renderer.render(snapshot, state, self.now())
         if state.kind is MessageKind.REQUESTED and self.menu_view:
-            self.menu_view.add_controls(layout, state)
+            self.menu_view.add_controls(layout)
         self.metrics.embed_size.observe(layout.content_length())
         self.metrics.embed_fields.observe(layout.total_children_count)
         return layout, replace(state, render_hash=self.renderer.render_hash(layout))
@@ -130,6 +130,8 @@ class BotService:
                 return
             message = channel.get_partial_message(state.message_id)
             layout, updated = await self.render(state, force=force)
+            if updated.render_hash == state.render_hash:
+                return
             await message.edit(
                 content=None,
                 embeds=[],
@@ -171,13 +173,9 @@ class BotService:
             self.metrics.api_last_success.set_to_current_time()
         finally:
             self.metrics.api_duration.labels("fetch_days").observe(time.perf_counter() - started)
-        changed: list[date] = []
         for snapshot in snapshots:
-            if await self.repository.save_snapshot(snapshot):
-                changed.append(snapshot.service_date)
-        if not changed:
-            return
-        states = await self.repository.active_messages_for_dates(changed)
+            await self.repository.save_snapshot(snapshot)
+        states = await self.repository.active_messages_for_dates(dates)
         for state in states:
             await self.update_discord_message(state)
 
