@@ -13,7 +13,7 @@ from discord import ui
 from mensa_ka.models import DailySnapshot, Line, Meal
 
 from .config import Settings
-from .domain import TrackedMessage, closed_for_day, filtered_canteen
+from .domain import FilterKind, TrackedMessage, closed_for_day, filtered_canteen, meal_matches
 
 if TYPE_CHECKING:
     from .bot import MensaBot
@@ -26,7 +26,7 @@ GROUPS = {
     "employee": "Bedienstetenpreise",
     "pupil": "Schülerpreise",
 }
-CATEGORIES = {"lines": "Details", "pizza": "Pizza & Salat", "extra": "Mehr"}
+CATEGORIES = {"lines": "Details", "pizza": "Pizza & Salat", "extra": "Mehr", "diet": "Vegan"}
 
 
 def heading(name: str) -> str:
@@ -38,7 +38,7 @@ def heading(name: str) -> str:
 
 
 def category(line: Line) -> str:
-    if line.name.startswith("Linie "):
+    if line.name.startswith(("Linie ", "Cafeteria")):
         return "lines"
     return "pizza" if "[pizza]werk" in line.name else "extra"
 
@@ -47,16 +47,91 @@ def price(meal: Meal, settings: Settings) -> str:
     return f"{meal.price.euros_for(settings.price_group):.2f} €".replace(".", ",")
 
 
-def label(meal: Meal, short: bool = False) -> str:
-    name = " ".join(meal.name.split())
-    if short:
-        name = name.removeprefix("Hausgemachte ")
-        if " in " not in name:
-            name = name.split(" mit ")[0]
-        name = name.replace("Geflügel - ", "Geflügel-").replace(" - ", "-")
-        if len(name) > 48:
-            name = name[:45].rsplit(" ", 1)[0] + "…"
-    return discord.utils.escape_markdown(name)
+def label(meal: Meal) -> str:
+    return discord.utils.escape_markdown(" ".join(meal.name.split()).replace(" - ", " – "))
+
+
+def dish(meal: Meal, line: Line, settings: Settings, *, details: bool = False) -> str:
+    name = label(meal)
+    title, _, sides = name.partition(" mit ")
+    if sides:
+        sides = "mit " + sides
+    elif name.startswith(("Pizza ", "Insalata")):
+        title, _, sides = name.partition(" – ")
+    rows = [f"**{title[:220]}**"]
+    if sides:
+        rows.append(sides[:220])
+    info = [heading(line.name).split(" Gut")[0].replace(" Vegane Linie", ""), price(meal, settings)]
+    if meal.ratings.ratings_count:
+        score = f"{meal.ratings.average_rating:.1f}".replace(".", ",")
+        info.append(f"⭐ {score} ({meal.ratings.ratings_count})")
+    if meal_matches(meal, (FilterKind.VEGAN,)):
+        info.append("🌱 Vegan")
+    elif meal_matches(meal, (FilterKind.VEGETARIAN,)):
+        info.append("Vegetarisch")
+    rows.append("-# " + "  ·  ".join(info))
+    if details:
+        if meal.sides:
+            rows.append(
+                "**Beilagen** · "
+                + discord.utils.escape_markdown(", ".join(side.name for side in meal.sides)[:240])
+            )
+        n = meal.nutrition_data
+        if n:
+            rows.append(
+                f"**Pro Portion** · {n.energy_kcal} kcal · {n.protein_grams} g Eiweiß"
+                f"\n{n.carbohydrates_grams} g Kohlenhydrate · {n.fat_grams} g Fett"
+                f" · {n.salt_grams} g Salz"
+            )
+        env = meal.environment_info
+        if env:
+            rows.append(
+                f"**Umwelt** · {env.co2_value_grams} g CO₂"
+                f" · {env.water_value_millilitres / 1000:.1f} l Wasser"
+            )
+        codes = sorted({str(a) for item in (meal, *meal.sides) for a in item.allergens})
+        if codes:
+            rows.append("**Allergencodes inkl. Beilagen** · " + ", ".join(codes))
+        if not n and not env and not codes:
+            rows.append("-# Keine weiteren Angaben für dieses Gericht hinterlegt.")
+    return "\n".join(rows)
+
+
+def add_dishes(
+    view: ui.LayoutView,
+    box: ui.Container,
+    lines: list[Line],
+    settings: Settings,
+    *,
+    reserve: int = 0,
+    details: bool = False,
+):
+    entries = [
+        (line, m)
+        for line in lines
+        for m in line.meals
+        if not m.name.casefold().startswith("geschlossen")
+    ]
+    for i, (line, meal) in enumerate(entries):
+        text = dish(meal, line, settings, details=details)
+        remaining = len(entries) - i
+        spare = 40 - view.total_children_count - reserve - remaining
+        if view.total_children_count + reserve >= 39 or view.content_length() + len(text) > 3600:
+            box.add_item(ui.TextDisplay("-# Anzeige gekürzt. Weitere Angebote über Details."))
+            break
+        if i and entries[i - 1][0].id != line.id and spare >= 3:
+            box.add_item(ui.Separator())
+            spare -= 1
+        if meal.images and spare >= 2:
+            box.add_item(
+                ui.Section(
+                    text, accessory=ui.Thumbnail(meal.images[0].url, description=meal.name[:256])
+                )
+            )
+        else:
+            box.add_item(ui.TextDisplay(text))
+    if not entries:
+        box.add_item(ui.TextDisplay("Keine passenden Gerichte für diese Auswahl."))
 
 
 def active_lines(lines: tuple[Line, ...]) -> list[Line]:
@@ -73,7 +148,6 @@ def menu_layout(
     state: TrackedMessage,
     now: datetime,
     *,
-    design: str = "D",
     preview: bool = False,
 ) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
@@ -81,11 +155,9 @@ def menu_layout(
     delta = (day - now.date()).days
     prefix = {-1: "Gestern · ", 0: "Heute · ", 1: "Morgen · "}.get(delta, "")
     if preview:
-        title = "Nach Linie" if design == "D" else "Nach Preis"
+        title = "Ein Foto pro Gericht · mit Cafeteria"
         view.add_item(
-            ui.TextDisplay(
-                f"**{design}  ·  {title}**\n-# Mobilvorschau · Archiv vom {day:%d.%m.%Y}"
-            )
+            ui.TextDisplay(f"**B3+  ·  {title}**\n-# Mobilvorschau · Archiv vom {day:%d.%m.%Y}")
         )
     if state.owner_user_id:
         view.add_item(ui.TextDisplay(f"Angefragt von <@{state.owner_user_id}>"))
@@ -97,7 +169,7 @@ def menu_layout(
         color = settings.embed_color_future if delta > 0 else settings.embed_color_past
     if ended or closed or not canteen:
         color = settings.embed_color_closed
-    box = ui.Container(accent_color=settings.parse_color(color) if design == "D" else 0x6379C7)
+    box = ui.Container(accent_color=settings.parse_color(color))
     view.add_item(box)
     box.add_item(ui.TextDisplay(f"## {prefix}{DAYS[day.weekday()]}, {day:%d.%m.}"))
     if not canteen or closed:
@@ -122,42 +194,13 @@ def menu_layout(
     lines = active_lines(filtered_canteen(canteen, state.filters).lines)
     main = [line for line in lines if category(line) == "lines"]
     box.add_item(ui.Separator())
-    blocks = []
-    if design == "D":
-        for line in main:
-            rows = [f"**{price(m, settings)}**  ·  {label(m)}" for m in line.meals]
-            blocks.append(f"**{heading(line.name)}**\n" + "\n".join(rows))
-    else:
-        entries = sorted(
-            ((m, line) for line in main for m in line.meals),
-            key=lambda pair: pair[0].price.euros_for(settings.price_group),
-        )
-        for meal, line in entries:
-            vegan = "  🌱" if meal.meal_type.value == "VEGAN" else ""
-            number = line.name.removeprefix("Linie ").split(" ")[0]
-            blocks.append(
-                f"**{price(meal, settings)}**  ·  {label(meal, True)}{vegan}  ·  L{number}"
-            )
-    if state.show_extra:
-        for line in lines:
-            if category(line) != "lines":
-                blocks.append(
-                    f"**{heading(line.name)}**\n"
-                    + "\n".join(f"**{price(m, settings)}** · {label(m)}" for m in line.meals)
-                )
-    if not blocks:
-        blocks.append(
-            "Keine passenden Gerichte auf den Hauptlinien."
-            if lines
-            else "Keine passenden Gerichte."
-        )
-    body = ""
-    for block in blocks:
-        if len(body) + len(block) > 2800:
-            body += "\n\nWeitere Angebote über die Auswahl unten."
-            break
-        body += ("\n\n" if design == "D" else "\n") + block
-    box.add_item(ui.TextDisplay(body.strip()))
+    add_dishes(
+        view,
+        box,
+        lines if state.show_extra else main,
+        settings,
+        reserve=9 + (9 if state.owner_user_id else 0),
+    )
     if not state.filters:
         shut = [
             entry.name.removeprefix("Linie ").split(" ")[0]
@@ -169,7 +212,9 @@ def menu_layout(
     box.add_item(ui.Separator())
     box.add_item(ui.TextDisplay(f"-# {GROUPS[settings.price_group]} · Stand {now:%H:%M} Uhr"))
     buttons = [
-        Explore(day, key) for key in CATEGORIES if any(category(entry) == key for entry in lines)
+        Explore(day, key)
+        for key in CATEGORIES
+        if key in ("diet", "lines") or any(category(entry) == key for entry in lines)
     ]
     if buttons:
         box.add_item(ui.ActionRow(*(cast(ui.Item[ui.LayoutView], button) for button in buttons)))
@@ -177,15 +222,55 @@ def menu_layout(
 
 
 class LineDetails(ui.LayoutView):
-    def __init__(self, lines: list[Line], settings: Settings, index: int = 0):
+    def __init__(
+        self,
+        lines: list[Line],
+        settings: Settings,
+        index: int = 0,
+        *,
+        group: str = "lines",
+        diet: FilterKind = FilterKind.VEGAN,
+    ):
         super().__init__(timeout=600)
         self.lines = lines
-        self.settings = settings
-        line = lines[index]
         box = ui.Container(accent_color=settings.parse_color(settings.embed_color_today))
         self.add_item(box)
-        if len(lines) > 1:
+        if group == "pizza":
+            box.add_item(ui.TextDisplay("### Pizza & Salat"))
+            add_dishes(self, box, lines, settings)
+            return
+        if group == "diet":
             select = ui.Select(
+                placeholder="Ernährungsweise wählen",
+                options=[
+                    discord.SelectOption(label=f.label, value=f.value, default=f == diet)
+                    for f in FilterKind
+                ],
+            )
+
+            async def choose(interaction: discord.Interaction):
+                await interaction.response.edit_message(
+                    view=LineDetails(
+                        lines, settings, group="diet", diet=FilterKind(select.values[0])
+                    )
+                )
+
+            select.callback = choose
+            box.add_item(ui.ActionRow(select))
+            box.add_item(
+                ui.TextDisplay(
+                    f"### {diet.label}\n-# Laut API inklusive Beilagen · Angaben ohne Gewähr"
+                )
+            )
+            matches = [
+                Line(line.id, line.name, tuple(m for m in line.meals if meal_matches(m, (diet,))))
+                for line in lines
+            ]
+            add_dishes(self, box, matches, settings)
+            return
+        line = lines[index]
+        if len(lines) > 1:
+            picker = ui.Select(
                 placeholder="Ausgabe auswählen",
                 options=[
                     discord.SelectOption(
@@ -197,38 +282,18 @@ class LineDetails(ui.LayoutView):
 
             async def change(interaction: discord.Interaction):
                 await interaction.response.edit_message(
-                    view=LineDetails(lines, settings, int(select.values[0]))
+                    view=LineDetails(lines, settings, int(picker.values[0]), group=group)
                 )
 
-            select.callback = change
-            box.add_item(ui.ActionRow(select))
+            picker.callback = change
+            box.add_item(ui.ActionRow(picker))
         box.add_item(ui.TextDisplay(f"### {heading(line.name)}"))
-        for meal in line.meals:
-            if self.total_children_count > 32 or self.content_length() > 3200:
-                box.add_item(ui.TextDisplay("-# Anzeige gekürzt."))
-                break
-            info = [price(meal, settings)]
-            if meal.ratings.ratings_count:
-                score = f"{meal.ratings.average_rating:.1f}".replace(".", ",")
-                info.append(f"⭐ {score} ({meal.ratings.ratings_count})")
-            if meal.nutrition_data:
-                info.append(f"{meal.nutrition_data.energy_kcal} kcal")
-            text = f"{label(meal)[:400]}\n**{'  ·  '.join(info)}**"
-            box.add_item(ui.Separator())
-            if meal.images:
-                box.add_item(
-                    ui.Section(
-                        text,
-                        accessory=ui.Thumbnail(meal.images[0].url, description=meal.name[:256]),
-                    )
-                )
-            else:
-                box.add_item(ui.TextDisplay(text))
+        add_dishes(self, box, [line], settings, details=True)
 
 
 class Explore(
     ui.DynamicItem[ui.Button],
-    template=r"menu:(?P<day>\d{4}-\d{2}-\d{2}):(?P<group>lines|pizza|extra)",
+    template=r"menu:(?P<day>\d{4}-\d{2}-\d{2}):(?P<group>lines|pizza|extra|diet)",
 ):
     def __init__(self, day: date, group: str):
         self.day = day
@@ -236,6 +301,7 @@ class Explore(
         super().__init__(
             ui.Button(
                 label=CATEGORIES[group],
+                emoji="🌱" if group == "diet" else None,
                 custom_id=f"menu:{day}:{group}",
                 style=discord.ButtonStyle.primary
                 if group == "lines"
@@ -258,18 +324,22 @@ class Explore(
         try:
             snapshot = await service.snapshot(self.day)
             canteen = snapshot.find_canteen(service.settings.mensa_canteen_id)
-            if canteen and interaction.message:
+            if canteen and interaction.message and self.group != "diet":
                 state = await service.repository.get_message(interaction.message.id)
                 if state:
                     canteen = filtered_canteen(canteen, state.filters)
             lines = (
-                [entry for entry in active_lines(canteen.lines) if category(entry) == self.group]
+                [
+                    entry
+                    for entry in active_lines(canteen.lines)
+                    if self.group in ("lines", "diet") or category(entry) == self.group
+                ]
                 if canteen
                 else []
             )
             if lines:
                 await interaction.edit_original_response(
-                    view=LineDetails(lines, service.settings),
+                    view=LineDetails(lines, service.settings, group=self.group),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return
