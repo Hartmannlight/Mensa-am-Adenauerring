@@ -136,7 +136,15 @@ class MensaBot(discord.Client):
                         extra={"event": "interaction.ack_failed", "discord_code": failure.code},
                     )
 
-        await self.tree.sync(guild=guild)
+        synced = await self.tree.sync(guild=guild)
+        logger.info(
+            "Server commands synchronized",
+            extra={
+                "event": "discord.commands_synced",
+                "guild_id": guild.id,
+                "commands": {cmd.name: cmd.id for cmd in synced},
+            },
+        )
 
     async def _send_menu(self, interaction: discord.Interaction, days_ahead: int) -> None:
         logger.info(
@@ -221,6 +229,40 @@ class MensaBot(discord.Client):
             self.metrics.tracked_messages.labels(kind.value).set(count)
         self.health.update(discord_connected=True)
         self.check_public_channel()
+        channel = self.get_channel(self.settings.public_channel_id)
+        if isinstance(channel, discord.TextChannel) and channel.guild.me:
+            permissions = channel.permissions_for(channel.guild.me)
+            logger.info(
+                "Effective channel permissions",
+                extra={
+                    "event": "discord.channel_permissions",
+                    "channel_id": channel.id,
+                    "guild_id": channel.guild.id,
+                    "announcement": channel.is_news(),
+                    "everyone_send": channel.permissions_for(
+                        channel.guild.default_role
+                    ).send_messages,
+                    "permissions": {
+                        key: getattr(permissions, key)
+                        for key in (
+                            "view_channel",
+                            "send_messages",
+                            "embed_links",
+                            "read_message_history",
+                            "external_emojis",
+                            "administrator",
+                        )
+                    },
+                },
+            )
+        else:
+            logger.warning(
+                "Configured text channel unavailable",
+                extra={
+                    "event": "discord.channel_unavailable",
+                    "channel_id": self.settings.public_channel_id,
+                },
+            )
         self.scheduler.start()
         self.metrics.mark_health(self.health)
         logger.info(

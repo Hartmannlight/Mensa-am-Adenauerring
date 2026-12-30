@@ -113,6 +113,8 @@ def add_dishes(
         for m in line.meals
         if not m.name.casefold().startswith("geschlossen")
     ]
+    reserve += 1
+    has_photo = False
     for i, (line, meal) in enumerate(entries):
         text = dish(meal, settings, details=details)
         first = i == 0 or entries[i - 1][0].id != line.id
@@ -127,13 +129,23 @@ def add_dishes(
             box.add_item(ui.Separator())
             spare -= 1
         if meal.images and spare >= 2:
+            has_photo = True
             box.add_item(
                 ui.Section(
-                    text, accessory=ui.Thumbnail(meal.images[0].url, description=meal.name[:256])
+                    text,
+                    accessory=ui.Thumbnail(
+                        meal.images[0].url, description=meal.name[:210] + " · Foto via mensa-ka.de"
+                    ),
                 )
             )
         else:
             box.add_item(ui.TextDisplay(text))
+    if has_photo:
+        box.add_item(
+            ui.TextDisplay(
+                "-# Fotos via [Mensa KA](https://mensa-ka.de/) · Danke an alle, die Fotos teilen!"
+            )
+        )
     if not entries:
         box.add_item(ui.TextDisplay("Keine passenden Gerichte für diese Auswahl."))
 
@@ -233,8 +245,9 @@ class LineDetails(ui.LayoutView):
         self.lines = lines
         box = ui.Container(accent_color=settings.parse_color(settings.embed_color_today))
         self.add_item(box)
-        if group == "pizza":
-            box.add_item(ui.TextDisplay("### [pizza]werk"))
+        if group in ("pizza", "extra"):
+            title = "[pizza]werk" if group == "pizza" else "Weitere Ausgaben"
+            box.add_item(ui.TextDisplay(f"### {title}"))
             add_dishes(self, box, lines, settings)
             return
         if group == "diet":
