@@ -169,15 +169,7 @@ class MenuRenderer:
             description=description,
             color=self.settings.parse_color(color),
         )
-        if state.owner_user_id is not None:
-            embed.set_footer(
-                text=(
-                    f"Angefragt von {state.owner_display_name or 'Unbekannt'} · "
-                    f"User-ID {state.owner_user_id} · Stand {now:%d.%m. %H:%M}"
-                )
-            )
-        else:
-            embed.set_footer(text=f"Stand {now:%d.%m. %H:%M}")
+        embed.set_footer(text=f"Stand {now:%d.%m. %H:%M}")
         return embed
 
     def _add_lines(self, embed: discord.Embed, lines: tuple[Line, ...], *, budget: int) -> None:
@@ -234,8 +226,6 @@ class MenuRenderer:
             description="Die konfigurierte Mensa ist in der API-Antwort nicht enthalten.",
             color=self.settings.parse_color(self.settings.embed_color_closed),
         )
-        if state.owner_user_id:
-            embed.set_footer(text=f"Angefragt von {state.owner_display_name}")
         return embed
 
     @staticmethod

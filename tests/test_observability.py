@@ -65,3 +65,25 @@ def test_health_and_metrics_http_endpoints() -> None:
         assert "mensa_bot_ready 1.0" in body
     finally:
         server.close()
+
+
+def test_export_excludes_private_context_and_unstructured_lines():
+    from deploy.export_logs import export
+
+    assert export("Traceback with private data") is None
+    assert export('{"level":"INFO","event":"scheduler.completed"}') is None
+    record = {
+        "level": "ERROR",
+        "event": "interaction.failed",
+        "message": "private text",
+        "exception": "sensitive traceback",
+        "user_id": 42,
+        "message_id": 43,
+        "channel_id": 44,
+        "discord_code": 50013,
+    }
+    assert export(json.dumps(record)) == {
+        "level": "ERROR",
+        "event": "interaction.failed",
+        "discord_code": 50013,
+    }

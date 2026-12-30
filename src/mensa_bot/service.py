@@ -20,9 +20,24 @@ from .persistence import Repository
 from .rendering import MenuRenderer
 
 if TYPE_CHECKING:
+    from .bot import MensaBot
     from .views import MenuView
 
 logger = logging.getLogger(__name__)
+
+
+def can_update(channel: object, guild_id: int) -> bool:
+    if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+        return False
+    if channel.guild.id != guild_id or channel.guild.me is None:
+        return False
+    permissions = channel.permissions_for(channel.guild.me)
+    if isinstance(channel, discord.Thread):
+        if channel.archived or channel.locked or not permissions.send_messages_in_threads:
+            return False
+    elif not permissions.send_messages:
+        return False
+    return permissions.view_channel and permissions.embed_links and permissions.read_message_history
 
 
 class BotService:
@@ -41,11 +56,11 @@ class BotService:
         self.renderer = renderer
         self.metrics = metrics or Metrics()
         self.health = health or HealthState()
-        self.bot: discord.Client | None = None
+        self.bot: MensaBot | None = None
         self.menu_view: MenuView | None = None
         self.zone = ZoneInfo(settings.timezone)
 
-    def bind(self, bot: discord.Client, menu_view: MenuView) -> None:
+    def bind(self, bot: MensaBot, menu_view: MenuView) -> None:
         self.bot = bot
         self.menu_view = menu_view
 
@@ -106,14 +121,21 @@ class BotService:
         if self.bot is None:
             raise RuntimeError("Service is not bound to a Discord client")
         try:
-            channel = self.bot.get_channel(state.channel_id) or await self.bot.fetch_channel(
-                state.channel_id
-            )
-            if not isinstance(channel, discord.abc.Messageable) or not hasattr(
-                channel, "fetch_message"
+            channel = self.bot.get_channel(state.channel_id)
+            if not isinstance(channel, (discord.TextChannel, discord.Thread)) or not can_update(
+                channel, self.settings.discord_guild_id
             ):
-                raise TypeError(f"Channel {state.channel_id} is not messageable")
-            message = await channel.fetch_message(state.message_id)
+                logger.warning(
+                    "Skipping inaccessible menu",
+                    extra={
+                        "event": "message.inaccessible",
+                        "channel_id": state.channel_id,
+                        "message_id": state.message_id,
+                    },
+                )
+                self.metrics.message_updates.labels(state.kind.value, "inaccessible").inc()
+                return
+            message = channel.get_partial_message(state.message_id)
             embeds, updated = await self.render(state, force=force)
             view = self.menu_view if state.kind is MessageKind.REQUESTED else None
             await message.edit(embeds=embeds, view=view)
@@ -125,7 +147,16 @@ class BotService:
             self.metrics.message_updates.labels(state.kind.value, "not_found").inc()
             self.metrics.tracked_messages.labels(state.kind.value).dec()
         except discord.Forbidden:
-            logger.exception("Missing permission to update message %s", state.message_id)
+            logger.warning(
+                "Discord refused update, disabling tracking",
+                extra={
+                    "event": "message.forbidden",
+                    "message_id": state.message_id,
+                    "channel_id": state.channel_id,
+                },
+            )
+            await self.repository.deactivate_message(state.message_id)
+            self.metrics.tracked_messages.labels(state.kind.value).dec()
             self.metrics.message_updates.labels(state.kind.value, "forbidden").inc()
 
     async def refresh_active_dates(self) -> None:
@@ -194,13 +225,55 @@ class BotService:
                 created_at=datetime.now(UTC),
             )
             embeds, provisional = await self.render(provisional)
-            message = await channel.send(embeds=embeds)
+            if not self.bot.check_public_channel():
+                return
+            try:
+                message = await channel.send(embeds=embeds)
+            except discord.Forbidden:
+                self.bot.public_forbidden = True
+                self.bot.check_public_channel()
+                logger.error(
+                    "Discord denied posting. Waiting for permission changes.",
+                    extra={"event": "publication.forbidden", "channel_id": channel.id},
+                )
+                self.metrics.public_posts.labels("blocked").inc()
+                return
             state = replace(provisional, message_id=message.id)
             await self.repository.save_message(state)
             self.metrics.tracked_messages.labels(MessageKind.PUBLIC.value).inc()
-            if channel.is_news():
+            if not self.bot.check_public_channel():
+                logger.warning(
+                    "Post sent but publication blocked",
+                    extra={"event": "publication.blocked", "message_id": message.id},
+                )
+                self.metrics.public_posts.labels("blocked").inc()
+                return
+            try:
                 await message.publish()
-            logger.info("Created and published menu %s as message %s", today, message.id)
+            except discord.HTTPException as error:
+                self.metrics.public_posts.labels("blocked").inc()
+                logger.error(
+                    "Discord did not publish the saved post",
+                    extra={
+                        "event": "publication.failed",
+                        "message_id": message.id,
+                        "status": error.status,
+                        "discord_code": error.code,
+                    },
+                )
+                if isinstance(error, discord.Forbidden):
+                    self.bot.public_forbidden = True
+                    self.bot.check_public_channel()
+                return
+            logger.info(
+                "Published daily menu",
+                extra={
+                    "event": "publication.completed",
+                    "message_id": message.id,
+                    "channel_id": channel.id,
+                    "service_date": today,
+                },
+            )
             self.metrics.public_posts.labels("created").inc()
             self.metrics.public_post_last_success.set_to_current_time()
             self.metrics.public_post_due.set(0)
@@ -214,12 +287,14 @@ class BotService:
             return
         for state in states:
             try:
-                channel = self.bot.get_channel(state.channel_id) or await self.bot.fetch_channel(
-                    state.channel_id
-                )
-                message = await channel.fetch_message(state.message_id)  # type: ignore[union-attr]
+                channel = self.bot.get_channel(state.channel_id)
+                if not isinstance(channel, (discord.TextChannel, discord.Thread)) or not can_update(
+                    channel, self.settings.discord_guild_id
+                ):
+                    continue
+                message = channel.get_partial_message(state.message_id)
                 await message.edit(view=None)
-            except (discord.NotFound, discord.Forbidden, AttributeError):
+            except (discord.NotFound, discord.Forbidden):
                 logger.info("Could not remove expired view from message %s", state.message_id)
 
     async def update_public_post_due(self) -> bool:

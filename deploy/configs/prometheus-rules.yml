@@ -58,7 +58,7 @@ groups:
           summary: "Datenbankfehler im Mensa-Bot"
 
       - alert: MensaRefreshSchedulerStalled
-        expr: time() - mensa_scheduler_last_success_timestamp_seconds{job="refresh"} > 1800
+        expr: time() - mensa_scheduler_last_success_timestamp_seconds{task="refresh"} > 1800
         for: 5m
         labels:
           severity: critical
@@ -87,3 +87,19 @@ groups:
           severity: warning
         annotations:
           summary: "Mensa-Bot hat eine unerwartete Exception abgefangen"
+
+      - alert: MensaDiscordDeliveryProblem
+        expr: |
+          increase(mensa_message_updates_total{outcome=~"inaccessible|forbidden"}[10m]) > 0
+          or increase(mensa_public_posts_total{outcome="blocked"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Discord-Rechte prüfen. Menü konnte nicht aktualisiert oder veröffentlicht werden."
+
+      - alert: MensaSchedulerErrors
+        expr: increase(mensa_scheduler_runs_total{outcome="error"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mensa-Hintergrundaufgabe {{ $labels.task }} fehlgeschlagen"

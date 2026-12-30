@@ -38,6 +38,8 @@ class Settings(BaseSettings):
 
     discord_token: SecretStr = Field(alias="DISCORD_TOKEN", min_length=1)
     discord_guild_id: int = Field(alias="DISCORD_GUILD_ID", gt=0)
+    public_posts_enabled: bool = Field(True, alias="PUBLIC_POSTS_ENABLED")
+    moderation_webhook: SecretStr | None = Field(None, alias="MODERATION_WEBHOOK_URL")
     public_channel_id: int = Field(alias="PUBLIC_CHANNEL_ID", gt=0)
     database_url: str = Field(alias="DATABASE_URL", repr=False)
     mensa_api_url: str = Field("https://api.mensa-ka.de/", alias="MENSA_API_URL")

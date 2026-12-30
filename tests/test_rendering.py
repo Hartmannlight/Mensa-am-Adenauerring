@@ -36,7 +36,6 @@ def test_rendering_marks_closed_today_and_stays_within_limits() -> None:
         datetime(2026, 6, 30, 16, 0, tzinfo=ZoneInfo("Europe/Berlin")),
     )
     assert "Ausgabe für heute ist beendet" in embeds[0].description
-    assert "User-ID 42" in embeds[0].footer.text
     assert sum(len(embed) for embed in embeds) < 6000
     assert all(len(field.value) <= 1024 for embed in embeds for field in embed.fields)
 

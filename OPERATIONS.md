@@ -17,6 +17,7 @@
    ├── configs/
    │   ├── prometheus-rules.yml
    │   └── prometheus-scrape.example.yml
+   ├── export_logs.py
    ├── docker-compose.yml
    └── README.md
    ```

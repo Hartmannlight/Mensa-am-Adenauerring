@@ -6,6 +6,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import re
 import sys
 import threading
 import time
@@ -69,6 +70,25 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+class SecretFilter(logging.Formatter):
+    """Redact configured credentials and interaction URLs, including tracebacks."""
+
+    def __init__(self, formatter: logging.Formatter, settings: Settings) -> None:
+        super().__init__()
+        self.formatter = formatter
+        self.secrets = [settings.discord_token.get_secret_value(), settings.database_url]
+        if settings.moderation_webhook:
+            self.secrets.append(settings.moderation_webhook.get_secret_value())
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = self.formatter.format(record)
+        for value in sorted(self.secrets, key=len, reverse=True):
+            if value:
+                line = line.replace(value, "[redacted]")
+        line = re.sub(r"Session ID: [a-fA-F0-9]+", "Session ID: [redacted]", line)
+        return re.sub(r"(/(?:webhooks|interactions)/[0-9]+/)[^/?\s\"]+", r"\1[redacted]", line)
+
+
 def configure_logging(settings: Settings) -> None:
     handler = logging.StreamHandler(sys.stdout)
     if settings.log_format == "json":
@@ -80,6 +100,8 @@ def configure_logging(settings: Settings) -> None:
                 datefmt="%Y-%m-%dT%H:%M:%S%z",
             )
         )
+    if handler.formatter:
+        handler.setFormatter(SecretFilter(handler.formatter, settings))
     root = logging.getLogger()
     root.handlers.clear()
     root.addHandler(handler)
@@ -261,21 +283,26 @@ class Metrics:
         self.scheduler_runs = Counter(
             "mensa_scheduler_runs_total",
             "Scheduler runs",
-            ("job", "outcome"),
+            ("task", "outcome"),
             registry=self.registry,
         )
         self.scheduler_last_success = Gauge(
             "mensa_scheduler_last_success_timestamp_seconds",
             "Unix time of the last successful scheduler run",
-            ("job",),
+            ("task",),
             registry=self.registry,
         )
         self.scheduler_next_run = Gauge(
             "mensa_scheduler_next_run_timestamp_seconds",
             "Unix time of the next scheduled run",
-            ("job",),
+            ("task",),
             registry=self.registry,
         )
+        # Expose zero before the first failure so increase() sees the first event.
+        self.scheduler_last_success.labels("refresh")
+        for kind in ("public", "requested"):
+            for outcome in ("forbidden", "inaccessible"):
+                self.message_updates.labels(kind, outcome)
         self.public_posts = Counter(
             "mensa_public_posts_total",
             "Public post attempts",
@@ -287,6 +314,7 @@ class Metrics:
             "Unix time of the last successful public post",
             registry=self.registry,
         )
+        self.public_posts.labels("blocked")
         self.public_post_due = Gauge(
             "mensa_public_post_due",
             "One when today's public post should exist but does not",
@@ -315,6 +343,15 @@ class Metrics:
     def api_event(self, event: str, values: dict[str, Any]) -> None:
         operation = str(values.get("operation", "unknown"))
         if event == "retry":
+            logging.getLogger(__name__).warning(
+                "Retrying Mensa API request",
+                extra={
+                    "event": "api.retry",
+                    "operation": operation,
+                    "reason": values.get("reason"),
+                    "attempt": values.get("attempt"),
+                },
+            )
             self.api_retries.labels(operation, str(values.get("reason", "unknown"))).inc()
 
     def mark_health(self, state: HealthState) -> None:

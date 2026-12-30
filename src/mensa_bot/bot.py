@@ -16,11 +16,12 @@ from mensa_ka import AsyncMensaApiClient
 
 from .config import Settings
 from .domain import MessageKind, TrackedMessage
+from .moderation import ModerationAlerts
 from .observability import HealthState, Metrics, ObservabilityServer
 from .persistence import Repository
 from .rendering import MenuRenderer
 from .scheduler import Scheduler
-from .service import BotService
+from .service import BotService, can_update
 from .views import MenuView
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,8 @@ class MensaBot(discord.Client):
             intents=discord.Intents(guilds=True), allowed_mentions=discord.AllowedMentions.none()
         )
         self.settings = settings
+        self.public_forbidden = False
+        self.moderation = ModerationAlerts(settings.moderation_webhook)
         self.metrics = Metrics()
         self.health = HealthState()
         self.metrics.info.info(
@@ -86,6 +89,20 @@ class MensaBot(discord.Client):
         )
         async def mensa(interaction: discord.Interaction) -> None:
             started = time.perf_counter()
+            if not can_update(interaction.channel, self.settings.discord_guild_id):
+                logger.warning(
+                    "Cannot maintain menu in this channel",
+                    extra={
+                        "event": "interaction.channel_unavailable",
+                        "channel_id": interaction.channel_id,
+                    },
+                )
+                await interaction.response.send_message(
+                    "Bitte nutze einen Textkanal, in dem ich Nachrichten und Embeds senden "
+                    "und den Verlauf lesen kann.",
+                    ephemeral=True,
+                )
+                return
             await interaction.response.defer(thinking=True)
             now = self.service.now()
             state = TrackedMessage(
@@ -95,7 +112,6 @@ class MensaBot(discord.Client):
                 kind=MessageKind.REQUESTED,
                 service_date=now.date(),
                 owner_user_id=interaction.user.id,
-                owner_display_name=interaction.user.display_name,
                 created_at=datetime.now(UTC),
                 expires_at=datetime.now(UTC)
                 + timedelta(days=self.settings.tracked_message_ttl_days),
@@ -115,6 +131,9 @@ class MensaBot(discord.Client):
                 )
                 return
             message = await interaction.followup.send(
+                content=f"Angefragt von <@{interaction.user.id}>",
+                allowed_mentions=discord.AllowedMentions.none(),
+                silent=True,
                 embeds=embeds,
                 view=self.menu_view,
                 wait=True,
@@ -142,6 +161,23 @@ class MensaBot(discord.Client):
                 },
             )
 
+            await self.moderation.record(interaction.user.id, message.jump_url)
+
+        @self.tree.error
+        async def command_error(
+            interaction: discord.Interaction, error: app_commands.AppCommandError
+        ) -> None:
+            self.metrics.exceptions.labels("discord_command", type(error).__name__).inc()
+            logger.error(
+                "Discord command failed",
+                exc_info=error,
+                extra={
+                    "event": "interaction.failed",
+                    "interaction_id": interaction.id,
+                    "channel_id": interaction.channel_id,
+                },
+            )
+
         guild = discord.Object(id=self.settings.discord_guild_id)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
@@ -151,8 +187,7 @@ class MensaBot(discord.Client):
         for kind, count in (await self.repository.count_active_messages()).items():
             self.metrics.tracked_messages.labels(kind.value).set(count)
         self.health.update(discord_connected=True)
-        self.scheduler.public_enabled = await self._validate_public_channel()
-        self.health.update(permissions_valid=self.scheduler.public_enabled)
+        self.check_public_channel()
         self.scheduler.start()
         self.metrics.mark_health(self.health)
         logger.info(
@@ -174,7 +209,30 @@ class MensaBot(discord.Client):
         self.metrics.mark_health(self.health)
         logger.info("Discord session resumed", extra={"event": "discord.resumed"})
 
-    async def _validate_public_channel(self) -> bool:
+    def check_public_channel(self) -> bool:
+        enabled = self.settings.public_posts_enabled
+        valid = not enabled or (not self.public_forbidden and self._validate_public_channel())
+        self.scheduler.public_enabled = enabled and valid
+        self.health.update(permissions_valid=valid)
+        self.metrics.mark_health(self.health)
+        return self.scheduler.public_enabled
+
+    async def on_guild_channel_update(self, before, after) -> None:
+        if after.id == self.settings.public_channel_id:
+            self.public_forbidden = False
+            self.check_public_channel()
+
+    async def on_guild_channel_delete(self, channel) -> None:
+        if channel.id == self.settings.public_channel_id:
+            self.public_forbidden = False
+            self.check_public_channel()
+
+    async def on_guild_role_update(self, before, after) -> None:
+        if after.guild.id == self.settings.discord_guild_id:
+            self.public_forbidden = False
+            self.check_public_channel()
+
+    def _validate_public_channel(self) -> bool:
         channel = self.get_channel(self.settings.public_channel_id)
         if not isinstance(channel, discord.TextChannel):
             logger.error("PUBLIC_CHANNEL_ID is not a guild text/announcement channel")
@@ -222,6 +280,7 @@ class MensaBot(discord.Client):
         self.health.update(shutting_down=True)
         self.metrics.mark_health(self.health)
         await self.scheduler.close()
+        await self.moderation.close()
         await self.api.close()
         await self.repository.close()
         await super().close()

@@ -78,7 +78,11 @@ class Scheduler:
             await asyncio.sleep(self.service.settings.refresh_interval_seconds)
 
     async def _watchdog(self) -> None:
-        if await self.service.update_public_post_due() and self.public_enabled:
+        if not self.service.settings.public_posts_enabled:
+            return
+        if self.service.bot:
+            self.service.bot.check_public_channel()
+        if self.public_enabled and await self.service.update_public_post_due():
             await self.service.create_public_post()
 
     async def _daily_post_loop(self) -> None:

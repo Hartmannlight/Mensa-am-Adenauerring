@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from datetime import date
 
@@ -10,7 +11,9 @@ import discord
 from mensa_ka.models import Canteen, Meal
 
 from .domain import FilterKind, TrackedMessage, filtered_canteen, shift_weekday
-from .service import BotService
+from .service import BotService, can_update
+
+logger = logging.getLogger(__name__)
 
 
 class MenuView(discord.ui.View):
@@ -33,9 +36,23 @@ class MenuView(discord.ui.View):
                 child.emoji = emojis[child.custom_id]
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not can_update(interaction.channel, self.service.settings.discord_guild_id):
+            await interaction.response.send_message(
+                "Mir fehlen die Kanalrechte für diese Ansicht.", ephemeral=True
+            )
+            return False
         custom_id = interaction.data.get("custom_id", "unknown") if interaction.data else "unknown"
         action = str(custom_id).removeprefix("mensa:")
         self.service.metrics.interactions.labels(action, "received").inc()
+        logger.info(
+            "Menu interaction",
+            extra={
+                "event": "component.received",
+                "action": action,
+                "interaction_id": interaction.id,
+                "message_id": interaction.message.id if interaction.message else None,
+            },
+        )
         return True
 
     async def on_error(
@@ -47,7 +64,16 @@ class MenuView(discord.ui.View):
         action = str(getattr(item, "custom_id", "unknown")).removeprefix("mensa:")
         self.service.metrics.interactions.labels(action, "error").inc()
         self.service.metrics.exceptions.labels("discord_interaction", type(error).__name__).inc()
-        await super().on_error(interaction, error, item)
+        logger.error(
+            "Component failed",
+            exc_info=error,
+            extra={
+                "event": "component.failed",
+                "action": action,
+                "interaction_id": interaction.id,
+                "channel_id": interaction.channel_id,
+            },
+        )
 
     async def _state(self, interaction: discord.Interaction) -> TrackedMessage | None:
         if interaction.message is None:
@@ -303,6 +329,11 @@ class FilterView(discord.ui.View):
         self, interaction: discord.Interaction, filters: tuple[FilterKind, ...]
     ) -> None:
         await interaction.response.defer()
+        if not can_update(interaction.channel, self.service.settings.discord_guild_id):
+            await interaction.edit_original_response(
+                content="Kanalrechte fehlen.", embed=None, view=None
+            )
+            return
         current = await self.service.repository.get_message(self.state.message_id)
         if not current or not current.active or current.owner_user_id != interaction.user.id:
             await interaction.edit_original_response(

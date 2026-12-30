@@ -23,13 +23,13 @@ def test_secrets_are_hidden_on_configuration_errors():
     assert "private-token" not in str(error.value)
 
 
-async def test_reject_announcement_channel_in_other_guild():
+def test_reject_announcement_channel_in_other_guild():
     bot = Mock(settings=settings())
     channel = Mock(spec=discord.TextChannel)
     channel.guild.id = 999
     channel.is_news.return_value = True
     bot.get_channel.return_value = channel
-    assert not await MensaBot._validate_public_channel(bot)
+    assert not MensaBot._validate_public_channel(bot)
     channel.permissions_for.assert_not_called()
 
 

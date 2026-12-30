@@ -79,6 +79,7 @@ Produktions-Compose werden sie aus den gleichnamigen
 
 | Image-Variable | Standard |
 |---|---|
+| `PUBLIC_POSTS_ENABLED` | `true`, für reine Slash-Command-Tests `false` |
 | `TIMEZONE` | `Europe/Berlin` |
 | `DAILY_POST_TIME` | `09:30` |
 | `CLOSE_TIME` | `15:00` |
@@ -100,11 +101,39 @@ Produktions-Compose werden sie aus den gleichnamigen
 
 ## Logging, Metriken und Alarmierung
 
-Der Bot schreibt standardmäßig ein JSON-Objekt pro Logzeile nach stdout. Wichtige
-Ereignisse besitzen ein stabiles `event`-Feld; Discord-Interaktionen können über
-`correlation_id`, `user_id`, `guild_id`, `channel_id` und `message_id`
-nachvollzogen werden. Secrets werden nicht als Log-Felder verwendet. Für lokale
-Entwicklung kann `LOG_FORMAT=text` gesetzt werden.
+Der Bot schreibt JSON nach stdout. Über einen Docker-Logsammler wie Vector oder
+Grafana Alloy die Zeilen unverändert nach Loki schicken. In Grafana die
+Loki-Datenquelle auswählen und beispielsweise mit diesem LogQL-Ausdruck suchen
+(das Label `service_name` im Sammler setzen):
+
+```logql
+{service_name="mensa-bot"} | json | level=~"WARNING|ERROR|CRITICAL"
+```
+
+Die Felder `event`, `interaction_id`, `message_id` und `channel_id` bei Bedarf
+aus dem JSON lesen. IDs nicht als Loki-Labels verwenden. Rohlogs können
+Discord-IDs und Tracebacks enthalten. Für die Weitergabe nur eine Auswahl
+technischer Felder aus Warnungen und Fehlern exportieren und vor Versand prüfen:
+
+```bash
+cd deploy
+docker compose logs --no-log-prefix --since 24h bot | python3 export_logs.py > bericht.jsonl
+```
+
+### Moderation
+
+Bei `/mensa` steht ein klickbarer Nutzerverweis über dem Embed. Erwähnungen
+und Benachrichtigungen sind unterdrückt. Es gibt keine eigene Aufrufsperre.
+Optional im Bot-Secret `SECRET__MENSA_ADENAUERRING__MODERATION_WEBHOOK_URL`
+setzen (direkt im Image `MODERATION_WEBHOOK_URL`). Nur einen Webhook eines
+privaten Moderationskanals verwenden. Leer lassen deaktiviert diese Funktion.
+
+Bei mindestens zehn erfolgreichen Aufrufen pro Nutzer innerhalb von 60 Sekunden
+meldet der Bot den Nutzer und einen Link zur letzten Nachricht, höchstens einmal
+in zehn Minuten pro Nutzer. Die Zähler liegen im Arbeitsspeicher. Bei gleichzeitig
+auftretenden Serien können Meldungen entfallen. Kein Versand technischer Logs.
+Bei abgelehntem Webhook (4xx außer 429) bleibt der Versand bis zum Neustart aus.
+Aufbewahrung und Zugriffsrechte im Moderationskanal separat festlegen.
 
 Der interne HTTP-Server stellt bereit:
 

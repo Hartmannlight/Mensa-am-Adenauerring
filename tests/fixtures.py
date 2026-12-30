@@ -58,7 +58,7 @@ SAMPLE_DATA = {
                                         "guest": 0,
                                         "pupil": 0,
                                     },
-                                    "allergens": [],
+                                    "allergens": ["WE"],
                                     "additives": [],
                                     "environmentInfo": None,
                                     "nutritionData": None,
