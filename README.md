@@ -44,3 +44,7 @@ Mehr zur Konfiguration und zur Verwendung der API in Python findest du
 ## Danke
 
 Vielen Dank an [Mensa-KA](https://github.com/kronos-et-al/MensaApp) für die API und die Fotos!
+
+## Lizenz
+
+Der Quellcode steht unter der [MIT-Lizenz](LICENSE).
