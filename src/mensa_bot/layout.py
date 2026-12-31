@@ -165,18 +165,11 @@ def menu_layout(
     snapshot: DailySnapshot,
     state: TrackedMessage,
     now: datetime,
-    *,
-    preview: bool = False,
 ) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     day = snapshot.service_date
     delta = (day - now.date()).days
     prefix = {-1: "Gestern · ", 0: "Heute · ", 1: "Morgen · "}.get(delta, "")
-    if preview:
-        title = "Preis zuerst · nach Linie"
-        view.add_item(
-            ui.TextDisplay(f"**B4  ·  {title}**\n-# Mobilvorschau · Archiv vom {day:%d.%m.%Y}")
-        )
     if state.owner_user_id:
         view.add_item(ui.TextDisplay(f"Angefragt von <@{state.owner_user_id}>"))
     canteen = snapshot.find_canteen(settings.mensa_canteen_id)

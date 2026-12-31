@@ -1,0 +1,59 @@
+x-app: &app
+  build: .
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+x-database: &database
+  DATABASE_URL: postgresql://mensa:${POSTGRES_PASSWORD:?}@postgres/mensa
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:dc17045ccfd343b49600570ea734b9c4991cf1c3f3302e67df51e3b402dd55c4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mensa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mensa"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *app
+    command: alembic upgrade head
+    healthcheck:
+      disable: true
+    environment: *database
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  bot:
+    <<: *app
+    restart: unless-stopped
+    init: true
+    read_only: true
+    environment:
+      <<: *database
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:?}
+      PUBLIC_CHANNEL_ID: ${PUBLIC_CHANNEL_ID:?}
+      PUBLIC_POSTS_ENABLED: ${PUBLIC_POSTS_ENABLED:-true}
+      REFRESH_INTERVAL_SECONDS: ${REFRESH_INTERVAL_SECONDS:-900}
+      MODERATION_WEBHOOK_URL: ${MODERATION_WEBHOOK_URL:-}
+    networks: [default, database]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+
+networks:
+  database:
+    internal: true

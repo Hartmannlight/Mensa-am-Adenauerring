@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+KIT_GREEN = "009682"
 DEFAULT_CANTEEN_ID = UUID("5fe2cd62-52f7-4686-bd3a-88c0588d9874")
 
 
@@ -37,10 +38,10 @@ class Settings(BaseSettings):
     tracked_message_ttl_days: int = Field(30, ge=1, le=365, alias="TRACKED_MESSAGE_TTL_DAYS")
     request_timeout_seconds: float = Field(20.0, gt=0, alias="REQUEST_TIMEOUT_SECONDS")
     price_group: str = Field("student", alias="PRICE_GROUP")
-    embed_color_today: str = Field("2E8B57", alias="EMBED_COLOR_TODAY")
-    embed_color_future: str = Field("4C78A8", alias="EMBED_COLOR_FUTURE")
-    embed_color_past: str = Field("6B7280", alias="EMBED_COLOR_PAST")
-    embed_color_closed: str = Field("B45309", alias="EMBED_COLOR_CLOSED")
+    embed_color_today: str = Field(KIT_GREEN, alias="EMBED_COLOR_TODAY")
+    embed_color_future: str = Field(KIT_GREEN, alias="EMBED_COLOR_FUTURE")
+    embed_color_past: str = Field(KIT_GREEN, alias="EMBED_COLOR_PAST")
+    embed_color_closed: str = Field(KIT_GREEN, alias="EMBED_COLOR_CLOSED")
     emoji_rating: str = Field("⭐", alias="EMOJI_RATING")
     emoji_previous: str = Field("◀️", alias="EMOJI_PREVIOUS")
     emoji_next: str = Field("▶️", alias="EMOJI_NEXT")

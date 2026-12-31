@@ -23,23 +23,33 @@ Die Auswahl siehst nur du.
 
 ## Aufsetzen
 
-Wenn du den Bot selbst betreiben möchtest, findest du im Ordner [deploy](deploy/)
-eine [Docker-Compose-Datei](deploy/docker-compose.yml). PostgreSQL ist dabei.
+Erstelle im [Discord Developer Portal](https://discord.com/developers/applications)
+einen Bot und lade ihn auf deinen Server ein. Im Ankündigungskanal braucht er die
+Rechte, den Kanal zu sehen, Nachrichten zu senden, Links einzubetten und den
+Nachrichtenverlauf zu lesen.
 
-Du brauchst einen Bot-Token aus dem [Discord Developer Portal](https://discord.com/developers/applications),
-die ID deines Servers und für die täglichen Nachrichten die ID eines Ankündigungskanals.
-Wie du den Bot einrichtest, steht in der [Anleitung](OPERATIONS.md).
+Lege neben der [compose.yaml](compose.yaml) eine Datei namens `.env` an.
 
-Falls du noch die alte Version mit `/mensa embed` verwendest, lies dir vorher die
-[Hinweise zum Umstieg](docs/UMSTIEG.md) durch.
+```dotenv
+DISCORD_TOKEN=
+DISCORD_GUILD_ID=
+PUBLIC_CHANNEL_ID=
+POSTGRES_PASSWORD=
+```
+
+Trage den Bot-Token, die IDs von Server und Ankündigungskanal und ein zufälliges
+Datenbankpasswort ein. Mit `openssl rand -hex 32` kannst du ein passendes Passwort
+erzeugen. Verwende für das Passwort nur Buchstaben und Ziffern, da es Teil der
+Datenbank-URL ist.
+
+Starte den Bot mit `docker compose up -d --build`. PostgreSQL wird mitgestartet.
+Wenn du nur `/mensa` nutzen möchtest, ergänze vorher `PUBLIC_POSTS_ENABLED=false`
+in der `.env`. Als `PUBLIC_CHANNEL_ID` kannst du dann die ID eines Textkanals angeben.
 
 ## Entwickeln
 
 Mit `uv sync --locked --extra dev` installierst du die Abhängigkeiten.
 Die Tests kannst du mit `uv run --extra dev pytest` ausführen.
-
-Mehr zur Konfiguration und zur Verwendung der API in Python findest du
-[in der technischen Dokumentation](docs/TECHNIK.md).
 
 ## Danke
 

@@ -68,7 +68,7 @@ def test_health_and_metrics_http_endpoints() -> None:
 
 
 def test_export_excludes_private_context_and_unstructured_lines():
-    from deploy.export_logs import export
+    from mensa_bot.export_logs import export
 
     assert export("Traceback with private data") is None
     assert export('{"level":"INFO","event":"scheduler.completed"}') is None

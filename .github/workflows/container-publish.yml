@@ -46,31 +46,31 @@ jobs:
             --build-arg BUILD_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --build-arg BUILD_REVISION="$GITHUB_SHA" \
             --build-arg BUILD_SOURCE="$SOURCE_URL" \
-            --tag mensa-beta:staged .
+            --tag mensa:staged .
 
       - name: Smoke-test exact staged image
         run: |
-          docker run --detach --name mensa-beta-smoke --publish 19091:9091 \
-            mensa-beta:staged python -m mensa_bot.smoke
+          docker run --detach --name mensa-smoke --publish 19091:9091 \
+            mensa:staged python -m mensa_bot.smoke
           for attempt in {1..20}; do
             if curl --fail --silent http://127.0.0.1:19091/health/ready; then
               break
             fi
             if [ "$attempt" -eq 20 ]; then
-              docker logs mensa-beta-smoke
+              docker logs mensa-smoke
               exit 1
             fi
             sleep 1
           done
-          test "$(docker inspect --format '{{.Config.User}}' mensa-beta:staged)" = "10001:10001"
+          test "$(docker inspect --format '{{.Config.User}}' mensa:staged)" = "10001:10001"
 
       - name: Collect smoke logs
         if: always()
-        run: docker logs mensa-beta-smoke > container-beta-smoke.log 2>&1 || true
+        run: docker logs mensa-smoke > container-smoke.log 2>&1 || true
 
       - name: Remove smoke container
         if: always()
-        run: docker rm --force mensa-beta-smoke || true
+        run: docker rm --force mensa-smoke || true
 
       - name: Report all High and Critical image findings
         run: |
@@ -79,7 +79,7 @@ jobs:
             -v "$PWD:/workspace" \
             aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
             image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 \
-            --format json --output /workspace/trivy-beta-all.json mensa-beta:staged
+            --format json --output /workspace/trivy-image-all.json mensa:staged
 
       - name: Fail on fixable High and Critical image findings
         run: |
@@ -87,7 +87,7 @@ jobs:
             -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
             image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-            --exit-code 1 mensa-beta:staged
+            --exit-code 1 mensa:staged
 
       - name: Generate CycloneDX SBOM
         run: |
@@ -95,8 +95,8 @@ jobs:
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$PWD:/workspace" \
             aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
-            image --format cyclonedx --output /workspace/sbom-beta.cdx.json \
-            mensa-beta:staged
+            image --format cyclonedx --output /workspace/sbom.cdx.json \
+            mensa:staged
 
       - name: Log in to GHCR after all gates pass
         uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
@@ -108,23 +108,23 @@ jobs:
       - name: Publish immutable image before channel alias
         shell: bash
         run: |
-          docker tag mensa-beta:staged "${IMAGE_NAME}:${IMMUTABLE_TAG}"
+          docker tag mensa:staged "${IMAGE_NAME}:${IMMUTABLE_TAG}"
           docker push "${IMAGE_NAME}:${IMMUTABLE_TAG}"
       - name: Move beta alias only on beta
         if: github.ref == 'refs/heads/beta'
         run: |
-          docker tag mensa-beta:staged "${IMAGE_NAME}:beta"
+          docker tag mensa:staged "${IMAGE_NAME}:beta"
           docker push "${IMAGE_NAME}:beta"
 
-      - name: Upload beta security evidence
+      - name: Upload security reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: container-beta-security-reports
+          name: container-security-reports
           path: |
-            container-beta-smoke.log
-            trivy-beta-all.json
-            sbom-beta.cdx.json
+            container-smoke.log
+            trivy-image-all.json
+            sbom.cdx.json
           if-no-files-found: warn
           retention-days: 30
 

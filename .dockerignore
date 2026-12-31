@@ -11,9 +11,6 @@ dist
 .coverage
 coverage.xml
 htmlcov
-docs
-observability
 
 *.env
 .env.*
-!*.env.example

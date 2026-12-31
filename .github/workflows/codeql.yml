@@ -7,7 +7,7 @@ on:
       - "src/**"
       - ".github/workflows/**"
       - "Dockerfile"
-      - "deploy/docker-compose.yml"
+      - "compose.yaml"
       - "pyproject.toml"
       - "uv.lock"
   push:
