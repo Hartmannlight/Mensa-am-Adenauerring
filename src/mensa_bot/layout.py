@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 import discord
 from discord import ui
 
-from mensa_ka.models import DailySnapshot, Line, Meal
+from mensa_ka.models import DailySnapshot, Line, Meal, Side
 
 from .config import Settings
 from .domain import FilterKind, TrackedMessage, closed_for_day, meal_matches
@@ -43,11 +43,11 @@ def category(line: Line) -> str:
     return "pizza" if "[pizza]werk" in line.name else "extra"
 
 
-def price(meal: Meal, settings: Settings) -> str:
+def price(meal: Meal | Side, settings: Settings) -> str:
     return f"{meal.price.euros_for(settings.price_group):.2f} €".replace(".", ",")
 
 
-def label(meal: Meal) -> str:
+def label(meal: Meal | Side) -> str:
     return discord.utils.escape_markdown(" ".join(meal.name.split()).replace(" - ", " – "))
 
 
@@ -72,11 +72,7 @@ def dish(meal: Meal, settings: Settings, *, details: bool = False) -> str:
     if info:
         rows.append("-# " + "  ·  ".join(info))
     if details:
-        if meal.sides:
-            rows.append(
-                "**Beilagen** · "
-                + discord.utils.escape_markdown(", ".join(side.name for side in meal.sides)[:240])
-            )
+        rows.extend(side_rows(meal, settings))
         n = meal.nutrition_data
         if n:
             rows.append(
@@ -98,6 +94,18 @@ def dish(meal: Meal, settings: Settings, *, details: bool = False) -> str:
     return "\n".join(rows)
 
 
+def side_rows(meal: Meal, settings: Settings) -> list[str]:
+    rows = []
+    for side in sorted(meal.sides, key=lambda s: s.name.casefold()):
+        cost = side.price.cents_for(settings.price_group)
+        prefix = price(side, settings) if cost else "Inklusive"
+        name = label(side)
+        if not cost:
+            name = name.removeprefix("zu jedem Gericht reichen wir ")
+        rows.append(f"-# {prefix} · {name}")
+    return rows
+
+
 def add_dishes(
     view: ui.LayoutView,
     box: ui.Container,
@@ -106,6 +114,7 @@ def add_dishes(
     *,
     reserve: int = 0,
     details: bool = False,
+    credit_photos: bool = False,
 ):
     entries = [
         (line, m)
@@ -113,13 +122,31 @@ def add_dishes(
         for m in line.meals
         if not m.name.casefold().startswith("geschlossen")
     ]
-    reserve += 1
+    if credit_photos:
+        reserve += 1
     has_photo = False
+    dishes = []
     for i, (line, meal) in enumerate(entries):
         text = dish(meal, settings, details=details)
-        first = i == 0 or entries[i - 1][0].id != line.id
+        first = i == 0 or entries[i - 1][0] is not line
         if first and not details:
             text = f"**{heading(line.name)}**\n{text}"
+        dishes.append(text)
+
+    # Keep room for every main dish before adding optional side information.
+    budget = 3600 - view.content_length() - sum(map(len, dishes))
+    sides = [side_rows(meal, settings) for _, meal in entries] if not details else []
+    for i, (line, meal) in enumerate(entries):
+        text = dishes[i]
+        first = i == 0 or entries[i - 1][0] is not line
+        shared = i + 1 < len(entries) and entries[i + 1][0] is line
+        if not details and sides[i] and not (shared and sides[i] == sides[i + 1]):
+            extra = "\n" + "\n".join(sides[i])
+            if len(extra) > budget:
+                extra = f"\n-# {len(sides[i])} Beilagen unter Details"
+            if len(extra) <= budget:
+                text += extra
+                budget -= len(extra)
         remaining = len(entries) - i
         spare = 40 - view.total_children_count - reserve - remaining
         if view.total_children_count + reserve >= 39 or view.content_length() + len(text) > 3600:
@@ -142,7 +169,7 @@ def add_dishes(
             )
         else:
             box.add_item(ui.TextDisplay(text))
-    if has_photo:
+    if credit_photos and has_photo:
         box.add_item(
             ui.TextDisplay(
                 "-# Danke an [Mensa-KA](https://github.com/kronos-et-al/MensaApp) für die Fotos!"
@@ -243,7 +270,7 @@ class LineDetails(ui.LayoutView):
         if group in ("pizza", "extra"):
             title = "[pizza]werk" if group == "pizza" else "Weitere Ausgaben"
             box.add_item(ui.TextDisplay(f"### {title}"))
-            add_dishes(self, box, lines, settings)
+            add_dishes(self, box, lines, settings, credit_photos=group == "extra")
             return
         if group == "diet":
             select = ui.Select(
@@ -294,7 +321,7 @@ class LineDetails(ui.LayoutView):
             picker.callback = change
             box.add_item(ui.ActionRow(picker))
         box.add_item(ui.TextDisplay(f"### {heading(line.name)}"))
-        add_dishes(self, box, [line], settings, details=True)
+        add_dishes(self, box, [line], settings, details=True, credit_photos=True)
 
 
 class Explore(

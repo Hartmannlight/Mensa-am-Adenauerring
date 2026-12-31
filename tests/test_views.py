@@ -50,11 +50,13 @@ async def test_overview_shows_photo_and_private_details_include_nutrition():
     view = menu_layout(config, snapshot, state, datetime.now(UTC))
     payload = str(view.to_components())
     assert "3,00 €" in payload and "Testgericht" in payload
+    assert "github.com/kronos-et-al/MensaApp" not in payload
     assert "⭐" in payload and "https://" in payload
     assert "Vegan" in payload
     assert any(isinstance(i, discord.ui.DynamicItem) for i in view.walk_children())
     detail = LineDetails(list(snapshot.canteens[0].lines), config)
     assert "⭐" in str(detail.to_components())
+    assert "github.com/kronos-et-al/MensaApp" in str(detail.to_components())
     assert any(isinstance(i, discord.ui.Thumbnail) for i in detail.walk_children())
 
 
@@ -76,6 +78,7 @@ async def test_combined_pizza_and_salad_and_private_diet():
     ]
     assert category(Line(meal.id, "Cafeteria 11-14 Uhr", (vegan,))) == "lines"
     pizza = LineDetails(lines, settings(), group="pizza")
+    assert "github.com/kronos-et-al/MensaApp" not in str(pizza.to_components())
     assert not any(isinstance(i, discord.ui.Select) for i in pizza.walk_children())
     assert all(m.name in str(pizza.to_components()) for m in (vegan, pork))
     extra = LineDetails(lines, settings(), group="extra")
@@ -83,6 +86,7 @@ async def test_combined_pizza_and_salad_and_private_diet():
     assert all(m.name in str(extra.to_components()) for m in (vegan, pork))
     assert "github.com/kronos-et-al/MensaApp" in str(extra.to_components())
     diet = LineDetails(lines, settings(), group="diet")
+    assert "github.com/kronos-et-al/MensaApp" not in str(diet.to_components())
     assert "Salat" in str(diet.to_components())
     assert "Pizza Schinken" not in str(diet.to_components())
     assert "Ohne Schwein" in str(diet.to_components())
@@ -145,3 +149,36 @@ async def test_late_service_notice_does_not_show_an_unrelated_photo():
     assert "14:30" in payload
     assert meal.images[0].url not in payload
     assert "github.com/kronos-et-al/MensaApp" not in payload
+
+
+async def test_shared_sides_keep_their_own_prices_and_are_listed_once_per_line():
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from mensa_bot.domain import MessageKind, TrackedMessage
+    from mensa_bot.layout import LineDetails, menu_layout
+    from tests.test_models import make_snapshot
+
+    snapshot = make_snapshot()
+    canteen = snapshot.canteens[0]
+    line = canteen.lines[0]
+    meal = line.meals[0]
+    salad = meal.sides[0]
+    soup = replace(salad, name="Tagessuppe", price=replace(salad.price, student=55, guest=105))
+    meal = replace(meal, sides=(salad, soup))
+    line = replace(line, meals=(meal, replace(meal, name="Zweites Gericht")))
+    snapshot = replace(snapshot, canteens=(replace(canteen, lines=(line,)),))
+    state = TrackedMessage(
+        message_id=1,
+        guild_id=1,
+        channel_id=2,
+        kind=MessageKind.PUBLIC,
+        service_date=snapshot.service_date,
+    )
+    config = settings()
+    view = menu_layout(config, snapshot, state, datetime.now(UTC))
+    text = str(view.to_components())
+    assert text.count("0,55 € · Tagessuppe") == 1
+    assert text.count("Inklusive · Salat") == 1
+    config.price_group = "guest"
+    assert "1,05 € · Tagessuppe" in str(LineDetails([line], config).to_components())
