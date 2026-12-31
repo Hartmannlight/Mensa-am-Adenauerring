@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 import discord
 from discord import ui
 
-from mensa_ka.models import DailySnapshot, Line, Meal, Side
+from mensa_ka.models import DailySnapshot, Line, Meal, NutritionData, Side
 
 from .config import Settings
 from .domain import FilterKind, TrackedMessage, closed_for_day, meal_matches
@@ -51,6 +51,22 @@ def label(meal: Meal | Side) -> str:
     return discord.utils.escape_markdown(" ".join(meal.name.split()).replace(" - ", " – "))
 
 
+def nutrition_rows(data: NutritionData) -> list[str]:
+    macros = (
+        ("Eiweiß", data.protein_grams),
+        ("Kohlenhydrate", data.carbohydrates_grams),
+        ("Fett", data.fat_grams),
+    )
+    total = sum(grams for _, grams in macros)
+    rows = [f"**Pro Portion** · {data.energy_kcal} kcal · {data.salt_grams} g Salz"]
+    if total:
+        rows.append("**Makros nach Gewicht**")
+    for name, grams in macros:
+        share = f" ({100 * grams / total:.0f} %)" if total else ""
+        rows.append(f"{name} · {grams} g{share}")
+    return rows
+
+
 def dish(meal: Meal, settings: Settings, *, details: bool = False) -> str:
     name = label(meal)
     title, _, sides = name.partition(" mit ")
@@ -72,14 +88,12 @@ def dish(meal: Meal, settings: Settings, *, details: bool = False) -> str:
     if info:
         rows.append("-# " + "  ·  ".join(info))
     if details:
-        rows.extend(side_rows(meal, settings))
+        if meal.sides:
+            rows.append("**Beilagen**")
+            rows.extend(side_rows(meal, settings))
         n = meal.nutrition_data
         if n:
-            rows.append(
-                f"**Pro Portion** · {n.energy_kcal} kcal · {n.protein_grams} g Eiweiß"
-                f"\n{n.carbohydrates_grams} g Kohlenhydrate · {n.fat_grams} g Fett"
-                f" · {n.salt_grams} g Salz"
-            )
+            rows.extend(nutrition_rows(n))
         env = meal.environment_info
         if env:
             rows.append(
@@ -150,7 +164,7 @@ def add_dishes(
         remaining = len(entries) - i
         spare = 40 - view.total_children_count - reserve - remaining
         if view.total_children_count + reserve >= 39 or view.content_length() + len(text) > 3600:
-            box.add_item(ui.TextDisplay("-# Anzeige gekürzt. Weitere Angebote über Details."))
+            box.add_item(ui.TextDisplay(f"-# Angezeigte Gerichte: {i}/{len(entries)}"))
             break
         if i and first and spare >= 3:
             box.add_item(ui.Separator())

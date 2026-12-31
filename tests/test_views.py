@@ -60,6 +60,35 @@ async def test_overview_shows_photo_and_private_details_include_nutrition():
     assert any(isinstance(i, discord.ui.Thumbnail) for i in detail.walk_children())
 
 
+def test_dish_details_group_sides_and_show_macro_shares():
+    from mensa_bot.layout import dish
+    from tests.test_models import make_snapshot
+
+    meal = make_snapshot().meals[0]
+    details = dish(meal, settings(), details=True)
+    assert "**Beilagen**\n-# Inklusive · Salat" in details
+    assert "**Pro Portion** · 500 kcal · 1 g Salz" in details
+    assert "**Makros nach Gewicht**" in details
+    assert "Eiweiß · 20 g (22 %)" in details
+    assert "Kohlenhydrate · 60 g (67 %)" in details
+    assert "Fett · 10 g (11 %)" in details
+    assert "Makros" not in dish(meal, settings())
+
+
+def test_zero_macros_keep_grams_without_percentages():
+    from dataclasses import replace
+
+    from mensa_bot.layout import dish
+    from tests.test_models import make_snapshot
+
+    meal = make_snapshot().meals[0]
+    data = replace(meal.nutrition_data, protein_grams=0, carbohydrates_grams=0, fat_grams=0)
+    details = dish(replace(meal, nutrition_data=data, sides=()), settings(), details=True)
+    assert "Eiweiß · 0 g" in details
+    assert "%" not in details
+    assert "**Beilagen**" not in details
+
+
 async def test_combined_pizza_and_salad_and_private_diet():
     from dataclasses import replace
 
